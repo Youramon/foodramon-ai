@@ -1,0 +1,89 @@
+name: Android Debug APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-debug-apk.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-debug-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /android/
+            /ios/calorietracker/Resources/FreeExerciseDB/dist/
+            /ios/calorietracker/Resources/ExerciseLabels/
+            /ios/calorietracker/Resources/WaitingFactsData/
+            /local-models/legal/
+            /scripts/ci/
+            /shared/voice-assistant/
+            /shared/workout-vectors/
+            !/shared/workout-vectors/*_v2_*.png
+          persist-credentials: false
+
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+      - name: Build Debug APK
+        working-directory: android
+        run: ./gradlew :app:assembleDebug -PworkoutVectors=none
+
+      - name: Prepare APK filename
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk fudai-debug.apk
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fudai-debug-apk
+          path: fudai-debug.apk
+          retention-days: 30
+
+      - name: Publish rolling Debug Pre-Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          if gh release view debug-latest -R "$REPO" >/dev/null 2>&1; then
+            gh release upload debug-latest fudai-debug.apk -R "$REPO" --clobber
+            gh release edit debug-latest -R "$REPO" \
+              --target "$SHA" \
+              --prerelease \
+              --title "Android Debug Preview" \
+              --notes "Latest Android Debug APK built from $SHA (installs alongside the regular app as Fud AI Debug)."
+          else
+            gh release create debug-latest fudai-debug.apk \
+              -R "$REPO" \
+              --target "$SHA" \
+              --prerelease \
+              --title "Android Debug Preview" \
+              --notes "Latest Android Debug APK built from $SHA (installs alongside the regular app as Fud AI Debug)."
+          fi
