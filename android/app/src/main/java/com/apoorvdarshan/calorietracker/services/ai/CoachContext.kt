@@ -3,9 +3,12 @@ package com.apoorvdarshan.calorietracker.services.ai
 import com.apoorvdarshan.calorietracker.models.ActivityLevel
 import com.apoorvdarshan.calorietracker.models.BodyFatEntry
 import com.apoorvdarshan.calorietracker.models.BodyMeasurement
+import com.apoorvdarshan.calorietracker.models.CookingPreferences
 import com.apoorvdarshan.calorietracker.models.EnergyUnit
 import com.apoorvdarshan.calorietracker.models.FastingSession
 import com.apoorvdarshan.calorietracker.models.FoodEntry
+import com.apoorvdarshan.calorietracker.models.PantryFreshness
+import com.apoorvdarshan.calorietracker.models.PantryItem
 import com.apoorvdarshan.calorietracker.models.UserProfile
 import com.apoorvdarshan.calorietracker.models.WeightEntry
 import com.apoorvdarshan.calorietracker.models.WeightGoal
@@ -32,7 +35,9 @@ object CoachContext {
         weightMetric: Boolean,
         workoutSessions: List<WorkoutSession> = emptyList(),
         workoutPlans: List<WorkoutDayPlan> = emptyList(),
-        energyUnit: EnergyUnit = EnergyUnit.Default
+        energyUnit: EnergyUnit = EnergyUnit.Default,
+        pantryItems: List<PantryItem> = emptyList(),
+        cookingPreferences: CookingPreferences = CookingPreferences()
     ): List<String> {
         val forecast: WeightForecast = WeightAnalysisService.compute(weights, foods, profile)
 
@@ -96,7 +101,33 @@ object CoachContext {
         lines.add("- ${weights.size} weight entries, ${bodyFats.size} body-fat readings, ${foods.size} food entries logged total. Use get_data_summary to see exact date ranges.")
         lines.add("- ${fastingSessions.size} explicitly tracked fasting sessions are available. Never treat a missing food log as a fast.")
         lines.add("- ${workoutSessions.size} completed strength workouts and ${workoutPlans.size} dated workout plans are available through the workout tools.")
+        val expiringCount = pantryItems.count {
+            val f = it.freshness()
+            f == PantryFreshness.EXPIRED || f == PantryFreshness.EXPIRING_SOON
+        }
+        lines.add("- ${pantryItems.size} items in the user's Pantry / Fridge inventory ($expiringCount expiring soon or expired). Call get_pantry_inventory and get_daily_nutrition_gaps before suggesting meals.")
         lines.add("- Workout logs may guide training, recovery, exercise selection, and progressive-overload advice. Never use estimated workout burn or workout volume to recalculate calorie/macro targets, alter the nutrition forecast, or invent energy expenditure.")
+        lines.add("")
+        lines.add("## Cooking & taste preferences")
+        lines.add("- Recipe detail level: ${cookingPreferences.recipeDetailLevel.wireValue} (${cookingPreferences.recipeDetailLevel.aiInstruction})")
+        if (cookingPreferences.preferredCuisines.isNotEmpty()) {
+            lines.add("- Preferred cuisines: ${cookingPreferences.preferredCuisines.joinToString(", ")}")
+        }
+        if (cookingPreferences.flavorAndStyleTags.isNotEmpty()) {
+            lines.add("- Preferred flavors / cooking styles: ${cookingPreferences.flavorAndStyleTags.joinToString(", ")}")
+        }
+        if (cookingPreferences.dislikedIngredients.isNotEmpty()) {
+            lines.add("- Disliked / avoid ingredients: ${cookingPreferences.dislikedIngredients.joinToString(", ")}")
+        }
+        if (profile.allergenSensitivities.isNotEmpty()) {
+            lines.add("- Allergen sensitivities (strictly avoid): ${profile.allergenSensitivities.joinToString(", ")}")
+        }
+        if (cookingPreferences.varietyPreference) {
+            lines.add("- Variety: Rotate cuisines and ingredients across suggestions rather than repeating the exact same dish.")
+        }
+        if (cookingPreferences.notes.isNotBlank()) {
+            lines.add("- Kitchen notes: ${cookingPreferences.notes}")
+        }
         measurements.maxByOrNull { it.date }?.promptSummary(profile.gender, profile.heightCm)?.let { summary ->
             lines.add("")
             lines.add("## Body measurements (latest)")

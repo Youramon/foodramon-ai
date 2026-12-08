@@ -519,7 +519,11 @@ class AndroidVoiceAppPorts(
                 ExerciseRepository.get(container.appContext)
                     .includingActivities(workouts.customActivities + workouts.userExercises)
                     .exercises
-            }
+            },
+            pantryItems = container.pantryRepository.snapshot(),
+            cookingPreferences = container.pantryRepository.currentPreferences(),
+            profile = container.profileRepository.current(),
+            optionalNutrientGoals = prefs.optionalNutrientGoals.first()
         )
     }
 

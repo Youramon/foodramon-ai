@@ -60,6 +60,8 @@ import com.apoorvdarshan.calorietracker.ui.workouts.WorkoutsScreen
 import com.apoorvdarshan.calorietracker.models.WorkoutTabMode
 import com.apoorvdarshan.calorietracker.models.QuickActionRequest
 import com.apoorvdarshan.calorietracker.ui.settings.AddMenuSettingsScreen
+import com.apoorvdarshan.calorietracker.ui.pantry.CookingPreferencesScreen
+import com.apoorvdarshan.calorietracker.ui.pantry.PantryScreen
 import com.apoorvdarshan.calorietracker.ui.settings.ProductInfoSettingsScreen
 import com.apoorvdarshan.calorietracker.ui.settings.QuickActionsScreen
 import com.apoorvdarshan.calorietracker.ui.settings.TabBarSettingsScreen
@@ -249,6 +251,10 @@ internal fun FudAINavHost(
                 return
             }
         }
+        if (target == FudAIRoutes.COACH && route?.startsWith("coach/") == true) {
+            nav.popBackStack(FudAIRoutes.COACH, inclusive = false)
+            return
+        }
         if (target == FudAIRoutes.selectedBottomTab(route)) return
         // Tapping HOME (the start destination) needs popBackStack
         // — `navigate(HOME) { popUpTo(HOME); launchSingleTop = true }`
@@ -361,7 +367,60 @@ internal fun FudAINavHost(
                     LaunchedEffect(Unit) { container.workoutRepository.setMode(WorkoutTabMode.LIBRARY) }
                     TabInset { WorkoutsScreen(container = container) }
                 }
-                composable(FudAIRoutes.COACH) { TabInset { CoachScreen(container = container) } }
+                composable(FudAIRoutes.COACH) {
+                    TabInset {
+                        CoachScreen(
+                            container = container,
+                            onOpenPantry = {
+                                if (FudAIRoutes.PANTRY in hiddenTabs.orEmpty()) {
+                                    nav.navigate(FudAIRoutes.COACH_PANTRY) { launchSingleTop = true }
+                                } else {
+                                    selectTab(FudAIRoutes.PANTRY)
+                                }
+                            },
+                            onOpenCookingPreferences = {
+                                nav.navigate(FudAIRoutes.COOKING_PREFERENCES) { launchSingleTop = true }
+                            }
+                        )
+                    }
+                }
+                composable(FudAIRoutes.PANTRY) {
+                    TabInset {
+                        PantryScreen(
+                            container = container,
+                            onOpenPreferences = {
+                                nav.navigate(FudAIRoutes.COOKING_PREFERENCES) { launchSingleTop = true }
+                            },
+                            onAskCoach = { prompt ->
+                                container.navigator.openCoachWithPrompt(prompt)
+                            }
+                        )
+                    }
+                }
+                composable(FudAIRoutes.COACH_PANTRY) {
+                    TabInset {
+                        PantryScreen(
+                            container = container,
+                            showBackButton = true,
+                            onBack = { nav.popBackStack() },
+                            onOpenPreferences = {
+                                nav.navigate(FudAIRoutes.COOKING_PREFERENCES) { launchSingleTop = true }
+                            },
+                            onAskCoach = { prompt ->
+                                prompt.trim().takeIf { it.isNotEmpty() }?.let {
+                                    container.navigator.pendingCoachPrompt.value = it
+                                }
+                                nav.popBackStack()
+                            }
+                        )
+                    }
+                }
+                composable(FudAIRoutes.COOKING_PREFERENCES) {
+                    CookingPreferencesScreen(
+                        container = container,
+                        onBack = { nav.popBackStack() }
+                    )
+                }
                 composable(FudAIRoutes.SETTINGS) {
                     TabInset {
                         SettingsScreen(

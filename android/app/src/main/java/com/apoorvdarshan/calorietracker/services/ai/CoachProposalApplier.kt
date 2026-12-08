@@ -1,22 +1,69 @@
 package com.apoorvdarshan.calorietracker.services.ai
 
 import com.apoorvdarshan.calorietracker.data.ExerciseItem
+import com.apoorvdarshan.calorietracker.data.FoodRepository
+import com.apoorvdarshan.calorietracker.data.PantryRepository
 import com.apoorvdarshan.calorietracker.data.WorkoutRepository
 import com.apoorvdarshan.calorietracker.models.CoachExerciseProposal
+import com.apoorvdarshan.calorietracker.models.CoachMealProposal
+import com.apoorvdarshan.calorietracker.models.CoachPantryProposal
+import com.apoorvdarshan.calorietracker.models.CoachPreferenceProposal
 import com.apoorvdarshan.calorietracker.models.ExerciseTimer
 import com.apoorvdarshan.calorietracker.models.PlannedExercise
 import com.apoorvdarshan.calorietracker.models.PlannedSet
 import com.apoorvdarshan.calorietracker.models.UserExerciseDraft
 import com.apoorvdarshan.calorietracker.services.FoodImageStore
+import kotlinx.coroutines.flow.first
 import java.util.UUID
 
 /**
- * Performs a confirmed Coach proposal through the workout repository. Both writes use ids fixed
+ * Performs a confirmed Coach proposal through the repositories. Writes use ids fixed
  * when the proposal was made, so repeating an apply leaves the diary and library unchanged.
  * Mirrors iOS CoachExerciseProposalApplier.
  */
 object CoachProposalApplier {
     enum class Outcome { APPLIED, EXERCISE_MISSING, NAME_TAKEN, SAVE_FAILED }
+    enum class MealOutcome { APPLIED, ACTIVE_FAST, SAVE_FAILED }
+
+    suspend fun applyMeal(
+        proposal: CoachMealProposal,
+        deductFromPantry: Boolean,
+        foods: FoodRepository,
+        pantry: PantryRepository
+    ): MealOutcome {
+        val existingEntries = foods.entries.first()
+        if (existingEntries.any { it.id == proposal.foodEntryId }) {
+            return MealOutcome.APPLIED
+        }
+        val logged = foods.addEntry(proposal.toFoodEntry())
+        if (!logged) {
+            return MealOutcome.ACTIVE_FAST
+        }
+        if (deductFromPantry && proposal.pantryIngredients.isNotEmpty()) {
+            pantry.deductIngredients(proposal.pantryIngredients)
+        }
+        return MealOutcome.APPLIED
+    }
+
+    suspend fun applyPantry(
+        proposal: CoachPantryProposal,
+        pantry: PantryRepository
+    ): Boolean {
+        if (proposal.items.isEmpty()) return false
+        when (proposal.action) {
+            CoachPantryProposal.Action.ADD -> pantry.addItems(proposal.items.map { it.toDraft() })
+            CoachPantryProposal.Action.REMOVE -> pantry.removeItems(proposal.items)
+        }
+        return true
+    }
+
+    suspend fun applyPreferences(
+        proposal: CoachPreferenceProposal,
+        pantry: PantryRepository
+    ): Boolean {
+        pantry.applyPreferenceProposal(proposal)
+        return true
+    }
 
     /**
      * [library] is the merged catalog and custom exercises: an add-to-day proposal is looked up in

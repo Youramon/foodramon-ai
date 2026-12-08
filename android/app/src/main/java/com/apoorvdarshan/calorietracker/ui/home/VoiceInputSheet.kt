@@ -96,6 +96,7 @@ private fun NativeRecognitionMode.nextAfterLanguageError(): NativeRecognitionMod
 @Composable
 fun VoiceInputSheet(
     container: AppContainer,
+    placeholderRes: Int? = null,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit
 ) {
@@ -395,7 +396,8 @@ fun VoiceInputSheet(
                     }
                     else -> {
                         Text(
-                            if (phase == VoicePhase.RECORDING) stringResource(R.string.voice_listening) else stringResource(R.string.voice_tap_to_start),
+                            if (phase == VoicePhase.RECORDING) stringResource(R.string.voice_listening)
+                            else stringResource(placeholderRes ?: R.string.voice_tap_to_start),
                             fontSize = 16.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
                         )

@@ -76,13 +76,28 @@ data class CoachExerciseProposal(
 /** Collects the proposals Coach makes while answering one message, for the chat to show as cards. */
 class CoachProposalCollector {
     private val collected = mutableListOf<CoachExerciseProposal>()
+    private val collectedMeals = mutableListOf<CoachMealProposal>()
+    private val collectedPantry = mutableListOf<CoachPantryProposal>()
+    private val collectedPreferences = mutableListOf<CoachPreferenceProposal>()
 
     val proposals: List<CoachExerciseProposal>
         get() = synchronized(collected) { collected.toList() }
 
+    val mealProposals: List<CoachMealProposal>
+        get() = synchronized(collectedMeals) { collectedMeals.toList() }
+
+    val pantryProposals: List<CoachPantryProposal>
+        get() = synchronized(collectedPantry) { collectedPantry.toList() }
+
+    val preferenceProposals: List<CoachPreferenceProposal>
+        get() = synchronized(collectedPreferences) { collectedPreferences.toList() }
+
     /** A provider fallback re-runs the whole reply, so proposals from a failed attempt are dropped. */
     fun reset() {
         synchronized(collected) { collected.clear() }
+        synchronized(collectedMeals) { collectedMeals.clear() }
+        synchronized(collectedPantry) { collectedPantry.clear() }
+        synchronized(collectedPreferences) { collectedPreferences.clear() }
     }
 
     /**
@@ -93,6 +108,27 @@ class CoachProposalCollector {
         collected.firstOrNull { it.suggestsSameChange(proposal) }?.let { return it }
         if (collected.size >= MAX_PROPOSALS) return null
         collected += proposal
+        proposal
+    }
+
+    fun addMeal(proposal: CoachMealProposal): CoachMealProposal? = synchronized(collectedMeals) {
+        collectedMeals.firstOrNull { it.suggestsSameChange(proposal) }?.let { return it }
+        if (collectedMeals.size >= MAX_PROPOSALS) return null
+        collectedMeals += proposal
+        proposal
+    }
+
+    fun addPantry(proposal: CoachPantryProposal): CoachPantryProposal? = synchronized(collectedPantry) {
+        collectedPantry.firstOrNull { it.suggestsSameChange(proposal) }?.let { return it }
+        if (collectedPantry.size >= MAX_PROPOSALS) return null
+        collectedPantry += proposal
+        proposal
+    }
+
+    fun addPreference(proposal: CoachPreferenceProposal): CoachPreferenceProposal? = synchronized(collectedPreferences) {
+        collectedPreferences.firstOrNull { it.suggestsSameChange(proposal) }?.let { return it }
+        if (collectedPreferences.size >= MAX_PROPOSALS) return null
+        collectedPreferences += proposal
         proposal
     }
 

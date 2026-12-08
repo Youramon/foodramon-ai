@@ -29,11 +29,13 @@ import com.apoorvdarshan.calorietracker.models.BodyFatEntry
 import com.apoorvdarshan.calorietracker.models.DeletedScaleWeighIn
 import com.apoorvdarshan.calorietracker.models.BodyMeasurement
 import com.apoorvdarshan.calorietracker.models.ChatMessage
+import com.apoorvdarshan.calorietracker.models.CookingPreferences
 import com.apoorvdarshan.calorietracker.models.FoodEntry
 import com.apoorvdarshan.calorietracker.models.FastingSession
 import com.apoorvdarshan.calorietracker.models.HomeTopNutrient
 import com.apoorvdarshan.calorietracker.models.MealSchedule
 import com.apoorvdarshan.calorietracker.models.OptionalNutrientGoals
+import com.apoorvdarshan.calorietracker.models.PantryItem
 import com.apoorvdarshan.calorietracker.models.PendingFoodAnalysisDraft
 import com.apoorvdarshan.calorietracker.models.ProductInfoField
 import com.apoorvdarshan.calorietracker.models.QuickAction
@@ -189,7 +191,7 @@ class WeightDeletions(
 class PreferencesStore(
     private val context: Context,
     private val isLocalModelExecutable: (LocalModelId) -> Boolean = { false }
-) : WorkoutStateStore, NutritionSyncStore, ImportedHealthWorkoutStore {
+) : WorkoutStateStore, NutritionSyncStore, ImportedHealthWorkoutStore, PantryStore {
 
     // coerceInputValues: an enum value this build does not know (e.g. a meal
     // type added by a newer release) falls back to the property default
@@ -1844,6 +1846,33 @@ class PreferencesStore(
         ds.edit { it[Keys.CHAT_HISTORY] = json.encodeToString(ListSerializer(ChatMessage.serializer()), history) }
     }
 
+    // -- Pantry & cooking preferences -------------------------------------
+    override val pantryItems: Flow<List<PantryItem>> = jsonListFlow(Keys.PANTRY_ITEMS, PantryItem.serializer())
+
+    override suspend fun updatePantryItems(transform: (List<PantryItem>) -> List<PantryItem>): List<PantryItem> =
+        updateJsonList(Keys.PANTRY_ITEMS, PantryItem.serializer(), transform)
+
+    override val cookingPreferences: Flow<CookingPreferences> = ds.data.map { prefs ->
+        prefs[Keys.COOKING_PREFERENCES]?.let {
+            runCatching { json.decodeFromString<CookingPreferences>(it) }.getOrNull()
+        }?.sanitized() ?: CookingPreferences()
+    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+
+    override suspend fun updateCookingPreferences(
+        transform: (CookingPreferences) -> CookingPreferences
+    ): CookingPreferences {
+        var updated = CookingPreferences()
+        ds.edit { prefs ->
+            preserveIfUndecodable(prefs, Keys.COOKING_PREFERENCES, CookingPreferences.serializer())
+            val current = prefs[Keys.COOKING_PREFERENCES]?.let {
+                runCatching { json.decodeFromString<CookingPreferences>(it) }.getOrNull()
+            }?.sanitized() ?: CookingPreferences()
+            updated = transform(current).sanitized()
+            prefs[Keys.COOKING_PREFERENCES] = json.encodeToString(CookingPreferences.serializer(), updated)
+        }
+        return updated
+    }
+
     // -- Voice assistant --------------------------------------------------
     /** Settings → Voice Assistant, read together so a session starts from one snapshot. */
     val voiceAssistantPreferences: Flow<VoiceAssistantPreferences> = ds.data.map { readVoiceAssistantPreferences(it) }
@@ -2060,6 +2089,8 @@ class PreferencesStore(
         val BODY_FAT_ENTRIES = stringPreferencesKey("bodyFatEntries")
         val BODY_MEASUREMENTS = stringPreferencesKey("bodyMeasurements")
         val CHAT_HISTORY = stringPreferencesKey("coachChatHistory")
+        val PANTRY_ITEMS = stringPreferencesKey("pantryItemsV1")
+        val COOKING_PREFERENCES = stringPreferencesKey("cookingPreferencesV1")
         val WIDGET_SNAPSHOT = stringPreferencesKey("widget_snapshot_v1")
         val VOICE_PROVIDER = stringPreferencesKey("voiceAssistantProvider")
         val VOICE_LANGUAGE = stringPreferencesKey("voiceAssistantLanguage")

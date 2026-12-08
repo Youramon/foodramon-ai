@@ -60,9 +60,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.ui.graphics.Brush
@@ -129,6 +131,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.apoorvdarshan.calorietracker.AppContainer
 import com.apoorvdarshan.calorietracker.models.ChatMessage
 import com.apoorvdarshan.calorietracker.models.CoachExerciseProposal
+import com.apoorvdarshan.calorietracker.models.CoachMealProposal
+import com.apoorvdarshan.calorietracker.models.CoachPantryProposal
+import com.apoorvdarshan.calorietracker.models.CoachPreferenceProposal
 import com.apoorvdarshan.calorietracker.models.WorkoutDate
 import com.apoorvdarshan.calorietracker.ui.components.InAppCameraCaptureDialog
 import com.apoorvdarshan.calorietracker.models.SpeechLanguage
@@ -159,7 +164,11 @@ import kotlinx.coroutines.withContext
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun CoachScreen(container: AppContainer) {
+fun CoachScreen(
+    container: AppContainer,
+    onOpenPantry: () -> Unit = {},
+    onOpenCookingPreferences: () -> Unit = {}
+) {
     val vm: CoachViewModel = viewModel(factory = CoachViewModel.Factory(container))
     val ui by vm.ui.collectAsState()
     var input by remember { mutableStateOf("") }
@@ -173,6 +182,16 @@ fun CoachScreen(container: AppContainer) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+
+    val pendingPrompt by container.navigator.pendingCoachPrompt.collectAsState()
+    LaunchedEffect(pendingPrompt, ui.historyLoaded, ui.sending) {
+        val prompt = pendingPrompt?.trim()
+        if (!prompt.isNullOrEmpty() && ui.historyLoaded && !ui.sending) {
+            container.navigator.pendingCoachPrompt.value = null
+            listState.requestScrollToItem(0)
+            vm.send(prompt)
+        }
+    }
 
     // Only a user's drag dismisses the keyboard.
     LaunchedEffect(listState) {
@@ -248,14 +267,48 @@ fun CoachScreen(container: AppContainer) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            // iOS Coach: centered "Coach" title, with a small circular dark
-            // chip on the right wrapping a counterclockwise arrow reset icon.
+            // iOS Coach: centered "Coach" title, with quick access to Pantry & Cooking
+            // Preferences alongside the circular reset chat action.
             CenterAlignedTopAppBar(
                 title = { Text(stringResource(R.string.coach_title), fontWeight = FontWeight.SemiBold) },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 ),
+                navigationIcon = {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f))
+                            .clickable(onClick = onOpenPantry),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Kitchen,
+                            contentDescription = stringResource(R.string.coach_open_pantry_a11y),
+                            tint = AppColors.Calorie,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                },
                 actions = {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f))
+                            .clickable(onClick = onOpenCookingPreferences),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Tune,
+                            contentDescription = stringResource(R.string.coach_open_preferences_a11y),
+                            tint = AppColors.Calorie,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     val canReset = ui.messages.isNotEmpty()
                     Box(
                         modifier = Modifier
@@ -302,12 +355,16 @@ fun CoachScreen(container: AppContainer) {
                 hideKeyboard()
                 input = ""
                 attachedImageBytes = null
-                val englishConfiguration = Configuration(configuration).apply {
-                    setLocale(Locale.ENGLISH)
+                val targetText = if (promptResourceId in CoachViewModel.PANTRY_CHIP_RES_IDS) {
+                    ctx.getString(promptResourceId)
+                } else {
+                    val englishConfiguration = Configuration(configuration).apply {
+                        setLocale(Locale.ENGLISH)
+                    }
+                    ctx.createConfigurationContext(englishConfiguration).getString(promptResourceId)
                 }
-                val englishContext = ctx.createConfigurationContext(englishConfiguration)
                 listState.requestScrollToItem(0)
-                vm.send(englishContext.getString(promptResourceId))
+                vm.send(targetText)
             }
 
             // Top region — empty state OR message list
@@ -336,6 +393,24 @@ fun CoachScreen(container: AppContainer) {
                         resolvingProposalIds = ui.resolvingProposalIds,
                         onAddProposal = { message, proposal -> vm.addProposal(message.id, proposal.id) },
                         onDismissProposal = { message, proposal -> vm.dismissProposal(message.id, proposal.id) },
+                        onLogMealProposal = { message, proposal, deduct ->
+                            vm.logMealProposal(message.id, proposal.id, deduct)
+                        },
+                        onDismissMealProposal = { message, proposal ->
+                            vm.dismissMealProposal(message.id, proposal.id)
+                        },
+                        onApplyPantryProposal = { message, proposal ->
+                            vm.applyPantryProposal(message.id, proposal.id)
+                        },
+                        onDismissPantryProposal = { message, proposal ->
+                            vm.dismissPantryProposal(message.id, proposal.id)
+                        },
+                        onApplyPreferenceProposal = { message, proposal ->
+                            vm.applyPreferenceProposal(message.id, proposal.id)
+                        },
+                        onDismissPreferenceProposal = { message, proposal ->
+                            vm.dismissPreferenceProposal(message.id, proposal.id)
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -531,6 +606,12 @@ private fun MessageList(
     resolvingProposalIds: Set<String>,
     onAddProposal: (ChatMessage, CoachExerciseProposal) -> Unit,
     onDismissProposal: (ChatMessage, CoachExerciseProposal) -> Unit,
+    onLogMealProposal: (ChatMessage, CoachMealProposal, Boolean) -> Unit,
+    onDismissMealProposal: (ChatMessage, CoachMealProposal) -> Unit,
+    onApplyPantryProposal: (ChatMessage, CoachPantryProposal) -> Unit,
+    onDismissPantryProposal: (ChatMessage, CoachPantryProposal) -> Unit,
+    onApplyPreferenceProposal: (ChatMessage, CoachPreferenceProposal) -> Unit,
+    onDismissPreferenceProposal: (ChatMessage, CoachPreferenceProposal) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -600,7 +681,13 @@ private fun MessageList(
                 msg = message,
                 resolvingProposalIds = resolvingProposalIds,
                 onAddProposal = { onAddProposal(message, it) },
-                onDismissProposal = { onDismissProposal(message, it) }
+                onDismissProposal = { onDismissProposal(message, it) },
+                onLogMealProposal = { proposal, deduct -> onLogMealProposal(message, proposal, deduct) },
+                onDismissMealProposal = { onDismissMealProposal(message, it) },
+                onApplyPantryProposal = { onApplyPantryProposal(message, it) },
+                onDismissPantryProposal = { onDismissPantryProposal(message, it) },
+                onApplyPreferenceProposal = { onApplyPreferenceProposal(message, it) },
+                onDismissPreferenceProposal = { onDismissPreferenceProposal(message, it) }
             )
         }
     }
@@ -653,7 +740,13 @@ private fun MessageBubble(
     msg: ChatMessage,
     resolvingProposalIds: Set<String> = emptySet(),
     onAddProposal: (CoachExerciseProposal) -> Unit = {},
-    onDismissProposal: (CoachExerciseProposal) -> Unit = {}
+    onDismissProposal: (CoachExerciseProposal) -> Unit = {},
+    onLogMealProposal: (CoachMealProposal, Boolean) -> Unit = { _, _ -> },
+    onDismissMealProposal: (CoachMealProposal) -> Unit = {},
+    onApplyPantryProposal: (CoachPantryProposal) -> Unit = {},
+    onDismissPantryProposal: (CoachPantryProposal) -> Unit = {},
+    onApplyPreferenceProposal: (CoachPreferenceProposal) -> Unit = {},
+    onDismissPreferenceProposal: (CoachPreferenceProposal) -> Unit = {}
 ) {
     val isUser = msg.role == ChatMessage.Role.USER
     Row(
@@ -661,20 +754,46 @@ private fun MessageBubble(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
-        if (!isUser && msg.proposals.isNotEmpty()) {
+        if (!isUser && msg.hasAnyProposals) {
             AssistantBadge()
             Spacer(Modifier.width(8.dp))
             Column(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Bubble(content = msg.content, isUser = false)
+                if (msg.content.isNotBlank()) {
+                    Bubble(content = msg.content, isUser = false)
+                }
                 msg.proposals.forEach { proposal ->
                     ProposalCard(
                         proposal = proposal,
                         busy = proposal.id in resolvingProposalIds,
                         onAdd = { onAddProposal(proposal) },
                         onDismiss = { onDismissProposal(proposal) }
+                    )
+                }
+                msg.mealProposals.forEach { proposal ->
+                    MealRecipeProposalCard(
+                        proposal = proposal,
+                        busy = proposal.id in resolvingProposalIds,
+                        onLog = { deduct -> onLogMealProposal(proposal, deduct) },
+                        onDismiss = { onDismissMealProposal(proposal) }
+                    )
+                }
+                msg.pantryProposals.forEach { proposal ->
+                    PantryUpdateProposalCard(
+                        proposal = proposal,
+                        busy = proposal.id in resolvingProposalIds,
+                        onApply = { onApplyPantryProposal(proposal) },
+                        onDismiss = { onDismissPantryProposal(proposal) }
+                    )
+                }
+                msg.preferenceProposals.forEach { proposal ->
+                    PreferenceUpdateProposalCard(
+                        proposal = proposal,
+                        busy = proposal.id in resolvingProposalIds,
+                        onApply = { onApplyPreferenceProposal(proposal) },
+                        onDismiss = { onDismissPreferenceProposal(proposal) }
                     )
                 }
             }
@@ -807,7 +926,7 @@ private fun ProposalCard(
 }
 
 @Composable
-private fun ProposalOutcome(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, color: Color) {
+internal fun ProposalOutcome(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         Text(text, color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

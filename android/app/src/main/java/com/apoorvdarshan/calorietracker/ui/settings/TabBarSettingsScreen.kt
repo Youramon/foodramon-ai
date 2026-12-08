@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Kitchen
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +39,7 @@ import com.apoorvdarshan.calorietracker.ui.navigation.FudAIRoutes
 import com.apoorvdarshan.calorietracker.ui.navigation.workoutsTabIcon
 import com.apoorvdarshan.calorietracker.ui.theme.AppColors
 
-/** Settings > App Settings > Tab Bar: show or hide Progress, Coach and Workouts. */
+/** Settings > App Settings > Tab Bar: show or hide Progress, Pantry, Coach and Workouts. */
 @Composable
 fun TabBarSettingsScreen(
     vm: SettingsViewModel,
@@ -49,6 +50,7 @@ fun TabBarSettingsScreen(
     // The same icons the bottom bar shows, including the Workouts icon for the current mode.
     val tabs = listOf(
         Triple(FudAIRoutes.PROGRESS, R.string.nav_progress, Icons.Filled.BarChart),
+        Triple(FudAIRoutes.PANTRY, R.string.nav_pantry, Icons.Filled.Kitchen),
         Triple(FudAIRoutes.COACH, R.string.nav_coach, Icons.Filled.Forum),
         Triple(FudAIRoutes.WORKOUTS, R.string.nav_workouts, workoutsTabIcon(workoutMode))
     )

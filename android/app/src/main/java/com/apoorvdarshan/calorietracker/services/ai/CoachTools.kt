@@ -3,12 +3,26 @@ package com.apoorvdarshan.calorietracker.services.ai
 import com.apoorvdarshan.calorietracker.data.ExerciseItem
 import com.apoorvdarshan.calorietracker.models.BodyFatEntry
 import com.apoorvdarshan.calorietracker.models.CoachExerciseProposal
+import com.apoorvdarshan.calorietracker.models.CoachMealIngredientUsage
+import com.apoorvdarshan.calorietracker.models.CoachMealProposal
+import com.apoorvdarshan.calorietracker.models.CoachPantryProposal
+import com.apoorvdarshan.calorietracker.models.CoachPantryProposalItem
+import com.apoorvdarshan.calorietracker.models.CoachPreferenceProposal
 import com.apoorvdarshan.calorietracker.models.CoachProposalCollector
+import com.apoorvdarshan.calorietracker.models.CookingPreferences
 import com.apoorvdarshan.calorietracker.models.FoodEntry
 import com.apoorvdarshan.calorietracker.models.FastingSession
 import com.apoorvdarshan.calorietracker.models.FoodSource
 import com.apoorvdarshan.calorietracker.models.MealType
+import com.apoorvdarshan.calorietracker.models.OptionalNutrientGoals
+import com.apoorvdarshan.calorietracker.models.PantryCategory
+import com.apoorvdarshan.calorietracker.models.PantryFreshness
+import com.apoorvdarshan.calorietracker.models.PantryItem
+import com.apoorvdarshan.calorietracker.models.PantryLocation
+import com.apoorvdarshan.calorietracker.models.PantryUnits
+import com.apoorvdarshan.calorietracker.models.RecipeDetailLevel
 import com.apoorvdarshan.calorietracker.models.UserExercise
+import com.apoorvdarshan.calorietracker.models.UserProfile
 import com.apoorvdarshan.calorietracker.models.ExerciseLiftHistory
 import com.apoorvdarshan.calorietracker.models.ExerciseLiftSet
 import com.apoorvdarshan.calorietracker.models.WorkoutDate
@@ -25,8 +39,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * On-demand data accessor for Coach. Nutrition and strength-training history
@@ -50,7 +66,11 @@ class CoachTools(
      * Without it the proposal tools are not offered.
      */
     private val proposals: CoachProposalCollector? = null,
-    private val clock: Clock = Clock.systemDefaultZone()
+    private val clock: Clock = Clock.systemDefaultZone(),
+    private val pantryItems: List<PantryItem> = emptyList(),
+    private val cookingPreferences: CookingPreferences = CookingPreferences(),
+    private val profile: UserProfile? = null,
+    private val optionalNutrientGoals: OptionalNutrientGoals = OptionalNutrientGoals.Default
 ) {
 
     /** The tools this instance offers: the data tools, plus the proposal tools for Coach chat. */
@@ -69,15 +89,11 @@ class CoachTools(
             query = args.optString("query").takeIf { it.isNotBlank() },
             muscle = args.optString("muscle").takeIf { it.isNotBlank() },
             equipment = args.optString("equipment").takeIf { it.isNotBlank() },
-            // Proposal arguments stay raw (strings, numbers, lists) and are validated per tool.
-            proposal = PROPOSAL_ARGUMENT_KEYS.associateWith { key ->
-                val value: Any? = args.opt(key)
-                when {
-                    value == null || value == JSONObject.NULL -> null
-                    value is JSONArray -> List(value.length()) { value.opt(it) }
-                    else -> value
-                }
-            }
+            location = args.optString("location").takeIf { it.isNotBlank() },
+            expiringWithinDays = (args.opt("expiring_within_days") as? Number)?.toInt(),
+            date = args.optString("date").takeIf { it.isNotBlank() },
+            // Proposal arguments stay raw (strings, numbers, lists, maps) and are validated per tool.
+            proposal = PROPOSAL_ARGUMENT_KEYS.associateWith { key -> unwrapJson(args.opt(key)) }
         )
     )
 
@@ -97,9 +113,29 @@ class CoachTools(
             query = args["query"] as? String,
             muscle = args["muscle"] as? String,
             equipment = args["equipment"] as? String,
+            location = args["location"] as? String,
+            expiringWithinDays = when (val value = args["expiring_within_days"]) {
+                is Number -> value.toInt()
+                is String -> value.toIntOrNull()
+                else -> null
+            },
+            date = args["date"] as? String,
             proposal = PROPOSAL_ARGUMENT_KEYS.associateWith { args[it] }
         )
     )
+
+    private fun unwrapJson(value: Any?): Any? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> buildMap<String, Any?> {
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, unwrapJson(value.opt(key)))
+            }
+        }
+        is JSONArray -> List(value.length()) { index -> unwrapJson(value.opt(index)) }
+        else -> value
+    }
 
     private fun execute(name: String, args: ToolArguments): String = when (name) {
         "get_data_summary" -> getDataSummary()
@@ -114,7 +150,14 @@ class CoachTools(
         "get_training_summary" -> getTrainingSummary(args)
         "get_exercise_lift_history" -> getExerciseLiftHistory(args)
         "search_exercise_library" -> searchExerciseLibrary(args)
-        "propose_custom_exercise", "propose_add_exercise_to_day" -> propose(name, args.proposal)
+        "get_pantry_inventory" -> getPantryInventory(args)
+        "get_cooking_preferences" -> getCookingPreferences()
+        "get_daily_nutrition_gaps" -> getDailyNutritionGaps(args)
+        "propose_custom_exercise",
+        "propose_add_exercise_to_day",
+        "propose_meal_recipe",
+        "propose_pantry_update",
+        "propose_cooking_preferences" -> propose(name, args.proposal)
         else -> jsonError("Unknown tool: $name. Available tools: ${availableToolNames.joinToString(", ")}")
     }
 
@@ -126,6 +169,11 @@ class CoachTools(
         val foodDates = foods.map { it.timestamp }.sorted()
         val effectiveSessions = effectiveWorkoutSessions()
         val workoutDateKeys = effectiveSessions.map { it.diaryDateKey }.sorted()
+        val today = LocalDate.now(clock)
+        val expiringSoonCount = pantryItems.count {
+            val freshness = it.freshness(today)
+            freshness == PantryFreshness.EXPIRED || freshness == PantryFreshness.EXPIRING_SOON
+        }
 
         return json(
             linkedMapOf(
@@ -141,7 +189,12 @@ class CoachTools(
                     "first_date" to workoutDateKeys.firstOrNull(),
                     "last_date" to workoutDateKeys.lastOrNull()
                 ),
-                "workout_plans" to linkedMapOf("count" to workoutPlans.size)
+                "workout_plans" to linkedMapOf("count" to workoutPlans.size),
+                "pantry" to linkedMapOf(
+                    "count" to pantryItems.size,
+                    "expiring_soon_count" to expiringSoonCount,
+                    "preferences_configured" to cookingPreferences.isConfigured
+                )
             )
         )
     }
@@ -708,22 +761,203 @@ class CoachTools(
         return json(payload)
     }
 
+    // MARK: - Pantry & nutrition gap tools
+
+    private fun getPantryInventory(args: ToolArguments): String {
+        val today = LocalDate.now(clock)
+        val locationFilter = args.location?.trim()?.lowercase(Locale.ROOT)?.let { raw ->
+            when (raw) {
+                "fridge", "refrigerator", "kühlschrank", "kuhlschrank", "kuehlschrank" -> PantryLocation.FRIDGE
+                "freezer", "frozen", "gefrierfach", "tiefkühlfach", "tiefkuhlfach" -> PantryLocation.FREEZER
+                "pantry", "shelf", "vorrat", "regal" -> PantryLocation.PANTRY
+                else -> null
+            }
+        }
+        val maxDays = args.expiringWithinDays
+        val filtered = pantryItems
+            .asSequence()
+            .filter { item -> locationFilter == null || item.location == locationFilter }
+            .filter { item ->
+                if (maxDays == null) true
+                else item.daysUntilExpiry(today)?.let { it <= maxDays } == true
+            }
+            .sortedWith(
+                compareBy<PantryItem> { it.daysUntilExpiry(today) ?: Long.MAX_VALUE }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            )
+            .take(args.boundedLimit(default = 100, maximum = 200))
+            .map { item ->
+                linkedMapOf<String, Any?>(
+                    "id" to item.id.toString(),
+                    "name" to item.name,
+                    "location" to item.location.wireValue,
+                    "category" to item.category.wireValue,
+                    "freshness" to item.freshness(today).name.lowercase(Locale.ROOT)
+                ).apply {
+                    item.quantity?.let { put("quantity", round1(it)) }
+                    item.unit?.let { put("unit", it) }
+                    item.expiresOn?.let { put("expires_on", it) }
+                    item.daysUntilExpiry(today)?.let { put("days_until_expiry", it) }
+                    item.notes?.let { put("notes", it) }
+                    item.caloriesPer100g?.let { put("kcal_per_100g", round1(it)) }
+                    item.proteinPer100g?.let { put("protein_per_100g", round1(it)) }
+                    item.carbsPer100g?.let { put("carbs_per_100g", round1(it)) }
+                    item.fatPer100g?.let { put("fat_per_100g", round1(it)) }
+                }
+            }
+            .toList()
+
+        return json(
+            linkedMapOf(
+                "count" to filtered.size,
+                "total_pantry_items" to pantryItems.size,
+                "items" to filtered
+            )
+        )
+    }
+
+    private fun getCookingPreferences(): String {
+        val allergens = profile?.allergenSensitivities.orEmpty()
+        return json(
+            linkedMapOf(
+                "configured" to (cookingPreferences.isConfigured || allergens.isNotEmpty()),
+                "preferred_cuisines" to cookingPreferences.preferredCuisines,
+                "flavor_and_styles" to cookingPreferences.flavorAndStyleTags,
+                "disliked_ingredients" to cookingPreferences.dislikedIngredients,
+                "allergen_sensitivities" to allergens,
+                "recipe_detail_level" to cookingPreferences.recipeDetailLevel.wireValue,
+                "recipe_detail_instruction" to cookingPreferences.recipeDetailLevel.aiInstruction,
+                "variety_preference" to cookingPreferences.varietyPreference,
+                "notes" to cookingPreferences.notes
+            )
+        )
+    }
+
+    private fun getDailyNutritionGaps(args: ToolArguments): String {
+        val targetDate = parseDate(args.date) ?: LocalDate.now(clock)
+        val zone = clock.zone
+        val dayFoods = foods.filter { it.timestamp.atZone(zone).toLocalDate() == targetDate }
+
+        val consumedCalories = dayFoods.sumOf { it.calories }
+        val consumedProtein = dayFoods.sumOf { it.protein }
+        val consumedCarbs = dayFoods.sumOf { it.carbs }
+        val consumedFat = dayFoods.sumOf { it.fat }
+
+        val goalCalories = profile?.effectiveCalories ?: 2_000
+        val goalProtein = profile?.effectiveProtein ?: 150
+        val goalCarbs = profile?.effectiveCarbs ?: 220
+        val goalFat = profile?.effectiveFat ?: 70
+
+        val remainingCalories = goalCalories - consumedCalories
+        val remainingProtein = round1(goalProtein - consumedProtein)
+        val remainingCarbs = round1(goalCarbs - consumedCarbs)
+        val remainingFat = round1(goalFat - consumedFat)
+
+        val microSpecs = listOf(
+            MicroSpec("fiber_g", optionalNutrientGoals.fiber.toDouble(), dayFoods.sumOf { it.fiber ?: 0.0 }, isTarget = true),
+            MicroSpec("potassium_mg", optionalNutrientGoals.potassium.toDouble(), dayFoods.sumOf { it.potassium ?: 0.0 }, isTarget = true),
+            MicroSpec("calcium_mg", optionalNutrientGoals.calcium.toDouble(), dayFoods.sumOf { it.calcium ?: 0.0 }, isTarget = true),
+            MicroSpec("iron_mg", optionalNutrientGoals.iron.toDouble(), dayFoods.sumOf { it.iron ?: 0.0 }, isTarget = true),
+            MicroSpec("magnesium_mg", optionalNutrientGoals.magnesium.toDouble(), dayFoods.sumOf { it.magnesium ?: 0.0 }, isTarget = true),
+            MicroSpec("zinc_mg", optionalNutrientGoals.zinc.toDouble(), dayFoods.sumOf { it.zinc ?: 0.0 }, isTarget = true),
+            MicroSpec("vitamin_a_mcg", optionalNutrientGoals.vitaminA.toDouble(), dayFoods.sumOf { it.vitaminA ?: 0.0 }, isTarget = true),
+            MicroSpec("vitamin_c_mg", optionalNutrientGoals.vitaminC.toDouble(), dayFoods.sumOf { it.vitaminC ?: 0.0 }, isTarget = true),
+            MicroSpec("vitamin_d_mcg", optionalNutrientGoals.vitaminD.toDouble(), dayFoods.sumOf { it.vitaminD ?: 0.0 }, isTarget = true),
+            MicroSpec("vitamin_b12_mcg", optionalNutrientGoals.vitaminB12.toDouble(), dayFoods.sumOf { it.vitaminB12 ?: 0.0 }, isTarget = true),
+            MicroSpec("folate_mcg", optionalNutrientGoals.folate.toDouble(), dayFoods.sumOf { it.folate ?: 0.0 }, isTarget = true),
+            MicroSpec("omega_3_g", optionalNutrientGoals.omega3.toDouble(), dayFoods.sumOf { it.omega3 ?: 0.0 }, isTarget = true),
+            MicroSpec("sodium_mg", optionalNutrientGoals.sodium.toDouble(), dayFoods.sumOf { it.sodium ?: 0.0 }, isTarget = false),
+            MicroSpec("sugar_g", optionalNutrientGoals.sugar.toDouble(), dayFoods.sumOf { it.sugar ?: 0.0 }, isTarget = false)
+        )
+
+        val micronutrients = linkedMapOf<String, Any?>()
+        val notableGaps = mutableListOf<Pair<Double, Map<String, Any?>>>()
+
+        for (spec in microSpecs) {
+            if (spec.goal <= 0.0) continue
+            val rem = round1(spec.goal - spec.consumed)
+            micronutrients[spec.key] = linkedMapOf(
+                "consumed" to round1(spec.consumed),
+                "goal" to round1(spec.goal),
+                "remaining" to rem
+            )
+            if (spec.isTarget && spec.consumed < spec.goal * 0.75) {
+                val deficitRatio = (spec.goal - spec.consumed) / spec.goal
+                notableGaps += deficitRatio to linkedMapOf(
+                    "nutrient" to spec.key,
+                    "consumed" to round1(spec.consumed),
+                    "goal" to round1(spec.goal),
+                    "remaining" to rem
+                )
+            }
+        }
+
+        if (goalProtein > 0 && consumedProtein < goalProtein * 0.8) {
+            val ratio = (goalProtein - consumedProtein) / goalProtein.toDouble()
+            notableGaps += ratio to linkedMapOf(
+                "nutrient" to "protein_g",
+                "consumed" to round1(consumedProtein),
+                "goal" to goalProtein,
+                "remaining" to remainingProtein
+            )
+        }
+
+        return json(
+            linkedMapOf(
+                "date" to targetDate.toString(),
+                "meals_logged" to dayFoods.size,
+                "macros" to linkedMapOf(
+                    "calories" to linkedMapOf("consumed" to consumedCalories, "goal" to goalCalories, "remaining" to remainingCalories),
+                    "protein_g" to linkedMapOf("consumed" to round1(consumedProtein), "goal" to goalProtein, "remaining" to remainingProtein),
+                    "carbs_g" to linkedMapOf("consumed" to round1(consumedCarbs), "goal" to goalCarbs, "remaining" to remainingCarbs),
+                    "fat_g" to linkedMapOf("consumed" to round1(consumedFat), "goal" to goalFat, "remaining" to remainingFat)
+                ),
+                "micronutrients" to micronutrients,
+                "notable_gaps" to notableGaps.sortedByDescending { it.first }.take(6).map { it.second }
+            )
+        )
+    }
+
+    private data class MicroSpec(val key: String, val goal: Double, val consumed: Double, val isTarget: Boolean)
+
     // MARK: - Proposals
 
     private class ProposalArgumentError(message: String) : Exception(message)
 
     private fun propose(name: String, args: Map<String, Any?>): String {
         val collector = proposals ?: return jsonError("Proposals are only available in Coach chat.")
-        val proposal = try {
-            if (name == "propose_custom_exercise") customExerciseProposal(args) else addToDayProposal(args)
+        return try {
+            when (name) {
+                "propose_custom_exercise" -> {
+                    val stored = collector.add(customExerciseProposal(args)) ?: return limitError()
+                    proposalResult(stored)
+                }
+                "propose_add_exercise_to_day" -> {
+                    val stored = collector.add(addToDayProposal(args)) ?: return limitError()
+                    proposalResult(stored)
+                }
+                "propose_meal_recipe" -> {
+                    val stored = collector.addMeal(mealRecipeProposal(args)) ?: return limitError()
+                    mealProposalResult(stored)
+                }
+                "propose_pantry_update" -> {
+                    val stored = collector.addPantry(pantryUpdateProposal(args)) ?: return limitError()
+                    pantryProposalResult(stored)
+                }
+                "propose_cooking_preferences" -> {
+                    val stored = collector.addPreference(cookingPreferencesProposal(args)) ?: return limitError()
+                    preferenceProposalResult(stored)
+                }
+                else -> jsonError("Unknown proposal tool: $name")
+            }
         } catch (error: ProposalArgumentError) {
-            return jsonError(error.message.orEmpty())
+            jsonError(error.message.orEmpty())
         }
-        val stored = collector.add(proposal) ?: return jsonError(
-            "This reply already has ${CoachProposalCollector.MAX_PROPOSALS} proposals. Ask the user to review them first."
-        )
-        return proposalResult(stored)
     }
+
+    private fun limitError(): String = jsonError(
+        "This reply already has ${CoachProposalCollector.MAX_PROPOSALS} proposals. Ask the user to review them first."
+    )
 
     /**
      * Validates a custom exercise against the library's own vocabulary. The new exercise's id is
@@ -805,6 +1039,277 @@ class CoachTools(
             durationMinutes = minutes,
             entryId = UUID.randomUUID()
         )
+    }
+
+    private fun mealRecipeProposal(args: Map<String, Any?>): CoachMealProposal {
+        val name = proposalText(args["name"])
+        if (name.isEmpty()) throw ProposalArgumentError("name is required.")
+        if (name.length > 120) throw ProposalArgumentError("name must be at most 120 characters.")
+
+        val calories = nonNegativeNumber(args["calories"], "calories", 0.0..10_000.0)?.roundToInt()
+            ?: throw ProposalArgumentError("calories is required.")
+        val protein = nonNegativeNumber(args["protein_g"], "protein_g", 0.0..1_000.0) ?: 0.0
+        val carbs = nonNegativeNumber(args["carbs_g"], "carbs_g", 0.0..1_000.0) ?: 0.0
+        val fat = nonNegativeNumber(args["fat_g"], "fat_g", 0.0..1_000.0) ?: 0.0
+        val servings = nonNegativeNumber(args["servings"], "servings", 0.1..50.0) ?: 1.0
+        val prepMinutes = wholeNumber(args["prep_time_minutes"], "prep_time_minutes", 1..600)
+
+        val instructions = proposalLines(args["instructions"])
+        if (instructions.isEmpty()) throw ProposalArgumentError("instructions needs at least one step.")
+
+        val mealType = parseMealType(proposalText(args["meal_type"]))
+        val pantryIngredients = parseMealIngredients(args["pantry_ingredients"], resolvePantryIds = true)
+        val missingIngredients = parseMealIngredients(args["missing_ingredients"], resolvePantryIds = false)
+        if (pantryIngredients.isEmpty() && missingIngredients.isEmpty()) {
+            throw ProposalArgumentError("pantry_ingredients or missing_ingredients must list at least one ingredient.")
+        }
+
+        return CoachMealProposal(
+            id = UUID.randomUUID().toString(),
+            name = name,
+            mealType = mealType,
+            servings = servings,
+            prepTimeMinutes = prepMinutes,
+            calories = calories,
+            protein = round1(protein),
+            carbs = round1(carbs),
+            fat = round1(fat),
+            fiber = nonNegativeNumber(args["fiber_g"], "fiber_g", 0.0..500.0)?.let(::round1),
+            sugar = nonNegativeNumber(args["sugar_g"], "sugar_g", 0.0..500.0)?.let(::round1),
+            addedSugar = nonNegativeNumber(args["added_sugar_g"], "added_sugar_g", 0.0..500.0)?.let(::round1),
+            saturatedFat = nonNegativeNumber(args["saturated_fat_g"], "saturated_fat_g", 0.0..500.0)?.let(::round1),
+            sodium = nonNegativeNumber(args["sodium_mg"], "sodium_mg", 0.0..20_000.0)?.let(::round1),
+            potassium = nonNegativeNumber(args["potassium_mg"], "potassium_mg", 0.0..20_000.0)?.let(::round1),
+            calcium = nonNegativeNumber(args["calcium_mg"], "calcium_mg", 0.0..10_000.0)?.let(::round1),
+            iron = nonNegativeNumber(args["iron_mg"], "iron_mg", 0.0..500.0)?.let(::round1),
+            magnesium = nonNegativeNumber(args["magnesium_mg"], "magnesium_mg", 0.0..5_000.0)?.let(::round1),
+            zinc = nonNegativeNumber(args["zinc_mg"], "zinc_mg", 0.0..500.0)?.let(::round1),
+            vitaminA = nonNegativeNumber(args["vitamin_a_mcg"], "vitamin_a_mcg", 0.0..20_000.0)?.let(::round1),
+            vitaminC = nonNegativeNumber(args["vitamin_c_mg"], "vitamin_c_mg", 0.0..5_000.0)?.let(::round1),
+            vitaminD = nonNegativeNumber(args["vitamin_d_mcg"], "vitamin_d_mcg", 0.0..1_000.0)?.let(::round1),
+            vitaminB12 = nonNegativeNumber(args["vitamin_b12_mcg"], "vitamin_b12_mcg", 0.0..1_000.0)?.let(::round1),
+            folate = nonNegativeNumber(args["folate_mcg"], "folate_mcg", 0.0..5_000.0)?.let(::round1),
+            omega3 = nonNegativeNumber(args["omega_3_g"], "omega_3_g", 0.0..100.0)?.let(::round1),
+            pantryIngredients = pantryIngredients,
+            missingIngredients = missingIngredients,
+            instructions = instructions,
+            whyItFits = proposalText(args["why_it_fits"]).takeIf { it.isNotEmpty() },
+            foodEntryId = UUID.randomUUID()
+        )
+    }
+
+    private fun pantryUpdateProposal(args: Map<String, Any?>): CoachPantryProposal {
+        val rawAction = proposalText(args["action"]).lowercase(Locale.ROOT)
+        val action = when (rawAction) {
+            "", "add" -> CoachPantryProposal.Action.ADD
+            "remove" -> CoachPantryProposal.Action.REMOVE
+            else -> throw ProposalArgumentError("action must be add or remove.")
+        }
+        val rawItems = args["items"] as? List<*>
+            ?: throw ProposalArgumentError("items is required and must be a list.")
+        val items = rawItems.mapNotNull { entry ->
+            when (entry) {
+                is String -> entry.trim().takeIf { it.isNotEmpty() }?.let { CoachPantryProposalItem(name = it) }
+                is Map<*, *> -> {
+                    val itemName = proposalText(entry["name"])
+                    if (itemName.isEmpty()) return@mapNotNull null
+                    val qty = nonNegativeNumber(entry["quantity"], "quantity", 0.001..100_000.0)
+                    val unit = PantryUnits.normalize(proposalText(entry["unit"]).takeIf { it.isNotEmpty() })
+                    val location = PantryLocation.fromWire(proposalText(entry["location"]).takeIf { it.isNotEmpty() })
+                    val category = PantryCategory.fromWire(proposalText(entry["category"]).takeIf { it.isNotEmpty() })
+                    val expiresOn = proposalText(entry["expires_on"]).takeIf { it.isNotEmpty() }?.let { parseDate(it)?.toString() }
+                        ?: wholeNumber(entry["expires_in_days"], "expires_in_days", 1..3_650)?.let {
+                            LocalDate.now(clock).plusDays(it.toLong()).toString()
+                        }
+                    val notes = proposalText(entry["notes"]).takeIf { it.isNotEmpty() }
+                    CoachPantryProposalItem(
+                        name = itemName,
+                        quantity = qty,
+                        unit = unit,
+                        location = location,
+                        category = category,
+                        expiresOn = expiresOn,
+                        notes = notes
+                    )
+                }
+                else -> null
+            }
+        }
+        if (items.isEmpty()) throw ProposalArgumentError("items must contain at least one item with a name.")
+        return CoachPantryProposal(
+            id = UUID.randomUUID().toString(),
+            action = action,
+            items = items
+        )
+    }
+
+    private fun cookingPreferencesProposal(args: Map<String, Any?>): CoachPreferenceProposal {
+        val addCuisines = stringList(args["add_cuisines"])
+        val addStyles = stringList(args["add_styles"])
+        val addDislikes = stringList(args["add_dislikes"])
+        val removeDislikes = stringList(args["remove_dislikes"])
+        val rawDetail = proposalText(args["recipe_detail_level"])
+        val detail = if (rawDetail.isEmpty()) {
+            null
+        } else {
+            when (rawDetail.lowercase(Locale.ROOT)) {
+                "brief", "short", "kurz" -> RecipeDetailLevel.BRIEF
+                "standard", "medium", "normal", "mittel" -> RecipeDetailLevel.STANDARD
+                "detailed", "detailliert", "ausführlich" -> RecipeDetailLevel.DETAILED
+                else -> throw ProposalArgumentError("recipe_detail_level must be one of: brief, standard, detailed.")
+            }
+        }
+        val notes = proposalText(args["notes"]).takeIf { it.isNotEmpty() }
+        if (addCuisines.isEmpty() && addStyles.isEmpty() && addDislikes.isEmpty() &&
+            removeDislikes.isEmpty() && detail == null && notes == null
+        ) {
+            throw ProposalArgumentError("Provide at least one preference change.")
+        }
+        return CoachPreferenceProposal(
+            id = UUID.randomUUID().toString(),
+            addCuisines = addCuisines,
+            addStyles = addStyles,
+            addDislikes = addDislikes,
+            removeDislikes = removeDislikes,
+            recipeDetailLevel = detail,
+            notes = notes
+        )
+    }
+
+    private fun mealProposalResult(proposal: CoachMealProposal): String = json(
+        linkedMapOf(
+            "proposal_id" to proposal.id,
+            "status" to "pending_user_confirmation",
+            "saved" to false,
+            "proposal" to linkedMapOf(
+                "type" to "meal_recipe",
+                "name" to proposal.name,
+                "calories" to proposal.calories,
+                "protein_g" to proposal.protein,
+                "carbs_g" to proposal.carbs,
+                "fat_g" to proposal.fat,
+                "pantry_ingredients_count" to proposal.pantryIngredients.size,
+                "missing_ingredients_count" to proposal.missingIngredients.size
+            ),
+            "note" to "Nothing was saved. The user sees a recipe card under your reply with 'Cooked & Log' and optional pantry deduction; it is logged only if they tap it."
+        )
+    )
+
+    private fun pantryProposalResult(proposal: CoachPantryProposal): String = json(
+        linkedMapOf(
+            "proposal_id" to proposal.id,
+            "status" to "pending_user_confirmation",
+            "saved" to false,
+            "proposal" to linkedMapOf(
+                "type" to "pantry_update",
+                "action" to proposal.action.name.lowercase(Locale.ROOT),
+                "items" to proposal.items.map { it.name }
+            ),
+            "note" to "Nothing was saved. The user sees a pantry card under your reply with Add/Update and Dismiss buttons; nothing changes unless they confirm."
+        )
+    )
+
+    private fun preferenceProposalResult(proposal: CoachPreferenceProposal): String = json(
+        linkedMapOf(
+            "proposal_id" to proposal.id,
+            "status" to "pending_user_confirmation",
+            "saved" to false,
+            "proposal" to linkedMapOf(
+                "type" to "cooking_preferences",
+                "add_cuisines" to proposal.addCuisines,
+                "add_styles" to proposal.addStyles,
+                "add_dislikes" to proposal.addDislikes,
+                "remove_dislikes" to proposal.removeDislikes,
+                "recipe_detail_level" to proposal.recipeDetailLevel?.wireValue
+            ),
+            "note" to "Nothing was saved. The user sees a cooking preferences card under your reply and must tap Save to persist it."
+        )
+    )
+
+    private fun parseMealIngredients(value: Any?, resolvePantryIds: Boolean): List<CoachMealIngredientUsage> {
+        val rawList = value as? List<*> ?: return emptyList()
+        return rawList.mapNotNull { entry ->
+            when (entry) {
+                is String -> {
+                    val trimmed = entry.trim()
+                    if (trimmed.isEmpty()) return@mapNotNull null
+                    CoachMealIngredientUsage(
+                        name = trimmed,
+                        pantryItemId = if (resolvePantryIds) resolvePantryItemId(null, trimmed) else null
+                    )
+                }
+                is Map<*, *> -> {
+                    val name = proposalText(entry["name"])
+                    if (name.isEmpty()) return@mapNotNull null
+                    val amount = nonNegativeNumber(entry["amount"], "amount", 0.001..100_000.0)
+                    val unit = PantryUnits.normalize(proposalText(entry["unit"]).takeIf { it.isNotEmpty() })
+                    val grams = nonNegativeNumber(entry["grams"], "grams", 0.1..50_000.0)
+                    val explicitId = proposalText(entry["pantry_item_id"]).takeIf { it.isNotEmpty() }
+                    val resolvedId = if (resolvePantryIds) resolvePantryItemId(explicitId, name) else explicitId
+                    CoachMealIngredientUsage(
+                        name = name,
+                        amount = amount,
+                        unit = unit,
+                        grams = grams,
+                        pantryItemId = resolvedId
+                    )
+                }
+                else -> null
+            }
+        }
+    }
+
+    private fun resolvePantryItemId(explicitId: String?, name: String): String? {
+        if (!explicitId.isNullOrBlank() && pantryItems.any { it.id.toString() == explicitId }) {
+            return explicitId
+        }
+        val wanted = PantryItem.normalizeIngredientName(name)
+        if (wanted.isEmpty()) return null
+        pantryItems.firstOrNull { it.normalizedName() == wanted }?.let { return it.id.toString() }
+        val wantedStem = wanted.removeSuffix("es").removeSuffix("s").removeSuffix("en")
+        pantryItems.firstOrNull {
+            val cand = it.normalizedName()
+            cand == wantedStem || cand.removeSuffix("es").removeSuffix("s").removeSuffix("en") == wantedStem
+        }?.let { return it.id.toString() }
+        if (wanted.length >= 4) {
+            pantryItems.firstOrNull {
+                val cand = it.normalizedName()
+                cand.length >= 4 && (cand.contains(wanted) || wanted.contains(cand))
+            }?.let { return it.id.toString() }
+        }
+        return null
+    }
+
+    private fun parseMealType(raw: String): MealType = when (raw.lowercase(Locale.ROOT)) {
+        "breakfast", "frühstück", "fruhstuck" -> MealType.BREAKFAST
+        "lunch", "mittagessen" -> MealType.LUNCH
+        "dinner", "abendessen", "supper" -> MealType.DINNER
+        "snack", "snacks" -> MealType.SNACK
+        "other" -> MealType.OTHER
+        else -> MealType.currentMeal
+    }
+
+    private fun stringList(value: Any?): List<String> {
+        val raw = when (value) {
+            is String -> value.split(",")
+            is List<*> -> value.filterIsInstance<String>()
+            else -> emptyList()
+        }
+        return raw.map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun nonNegativeNumber(value: Any?, field: String, range: ClosedFloatingPointRange<Double>): Double? {
+        val number = when (value) {
+            null -> return null
+            is Boolean -> null
+            is Number -> value.toDouble()
+            is String -> if (value.isBlank()) return null else value.trim().replace(',', '.').toDoubleOrNull()
+            else -> null
+        }
+        if (number == null || !number.isFinite() || number !in range) {
+            throw ProposalArgumentError("$field must be a number from ${range.start} to ${range.endInclusive}.")
+        }
+        return number
     }
 
     private fun proposalResult(proposal: CoachExerciseProposal): String {
@@ -912,6 +1417,9 @@ class CoachTools(
         val query: String? = null,
         val muscle: String? = null,
         val equipment: String? = null,
+        val location: String? = null,
+        val expiringWithinDays: Int? = null,
+        val date: String? = null,
         val proposal: Map<String, Any?> = emptyMap()
     ) {
         fun boundedLimit(default: Int, maximum: Int): Int = limit?.coerceIn(1, maximum) ?: default
@@ -957,26 +1465,42 @@ class CoachTools(
             "search_exercise_library"
         )
 
-        /** Workout tools are deliberately always available, even before the first session. */
-        val TOOL_NAMES: List<String> = NUTRITION_TOOL_NAMES + WORKOUT_TOOL_NAMES
+        val PANTRY_TOOL_NAMES = listOf(
+            "get_pantry_inventory",
+            "get_cooking_preferences",
+            "get_daily_nutrition_gaps"
+        )
+
+        /** Workout and pantry data tools are always available. */
+        val TOOL_NAMES: List<String> = NUTRITION_TOOL_NAMES + WORKOUT_TOOL_NAMES + PANTRY_TOOL_NAMES
 
         /**
-         * Workout changes Coach can only propose. Each call returns a proposal id and the chat shows a
-         * card; nothing is written until the user taps Add. Kept out of [TOOL_NAMES], which the voice
-         * assistant also offers, because only Coach chat can show the card.
+         * Changes Coach can only propose. Each call returns a proposal id and the chat shows a
+         * card; nothing is written until the user taps Add/Log/Save. Kept out of [TOOL_NAMES],
+         * which the voice assistant also offers, because only Coach chat can show the card.
          */
         val PROPOSAL_TOOL_NAMES = listOf(
             "propose_custom_exercise",
-            "propose_add_exercise_to_day"
+            "propose_add_exercise_to_day",
+            "propose_meal_recipe",
+            "propose_pantry_update",
+            "propose_cooking_preferences"
         )
 
         private val PROPOSAL_ARGUMENT_KEYS = listOf(
             "name", "category", "equipment", "primary_muscles", "secondary_muscles", "instructions",
-            "catalog_id", "date", "sets", "reps", "duration_minutes"
+            "catalog_id", "date", "sets", "reps", "duration_minutes",
+            "meal_type", "servings", "prep_time_minutes", "calories", "protein_g", "carbs_g", "fat_g",
+            "fiber_g", "sugar_g", "added_sugar_g", "saturated_fat_g", "sodium_mg", "potassium_mg",
+            "calcium_mg", "iron_mg", "magnesium_mg", "zinc_mg", "vitamin_a_mcg", "vitamin_c_mg",
+            "vitamin_d_mcg", "vitamin_b12_mcg", "folate_mcg", "omega_3_g",
+            "pantry_ingredients", "missing_ingredients", "why_it_fits",
+            "action", "items",
+            "add_cuisines", "add_styles", "add_dislikes", "remove_dislikes", "recipe_detail_level", "notes"
         )
 
         val TOOL_DESCRIPTIONS: Map<String, String> = mapOf(
-            "get_data_summary" to "Get a quick summary of the user's available data: total counts and earliest/latest dates for weights, body-fat readings, and food entries. Call this first when the user asks anything about their history range or data spanning more than 14 days.",
+            "get_data_summary" to "Get a quick summary of the user's available data: total counts and earliest/latest dates for weights, body-fat readings, food entries, and pantry summary. Call this first when the user asks anything about their history range or data spanning more than 14 days.",
             "get_weight_history" to "Fetch weight entries between two dates (inclusive). Returns date + weight (kg + lbs). Use this when the user asks about specific past dates or weight trends older than the last 10 entries.",
             "get_body_fat_history" to "Fetch body-fat readings between two dates (inclusive). Returns date + percent. Use when the user asks about body composition trends older than the last 10 readings.",
             "get_calorie_totals" to "Daily calorie totals (sum of all logged foods per day) between two dates. Returns date + kcal. Use when the user asks about intake patterns older than the last 14 days.",
@@ -988,8 +1512,14 @@ class CoachTools(
             "get_training_summary" to "Summarize workouts between two dates: calculated calorie burn plus sessions, saved exercise duration, sets, reps, volume, best load, and average RPE by exercise. Timed cardio does not require reps or sets.",
             "get_exercise_lift_history" to "Fetch per-exercise lift history from the local workout diary: dated sessions with logged weight × reps sets, the most recent session, and best load in kg. Use for questions like \"what did I bench last?\" or trends for one lift. Optional catalog_id narrows matching; otherwise exercise name is used.",
             "search_exercise_library" to "Search the exercise library (built-in catalog plus the user's own custom exercises) by name or keywords. Returns matching exercises with catalog_id, name, category, equipment, primary and secondary muscles, and is_custom. Optional muscle and equipment filters narrow the results. When the user shares a photo of a gym machine or exercise, identify it first, then search with its likely names. Read-only: it cannot add, edit, or create exercises.",
+            "get_pantry_inventory" to "Fetch items currently stored in the user's local Pantry / Fridge / Freezer inventory, including quantities, units, storage locations, categories, freshness, and expiry dates (sorted soonest-to-expire first). Optional location or expiring_within_days filter.",
+            "get_cooking_preferences" to "Fetch the user's saved cooking & taste preferences (preferred cuisines, flavor/style tags, disliked ingredients, allergen sensitivities, recipe detail level, variety preference, and kitchen notes). Always honor dislikes, allergens, and detail level when suggesting recipes.",
+            "get_daily_nutrition_gaps" to "Compute consumed vs target calories, protein, carbs, fat, and configured micronutrients for a date (defaults to today), highlighting notable shortfalls to fill.",
             "propose_custom_exercise" to "Propose creating a custom exercise in the user's exercise library, for example from a photo of a gym machine that search_exercise_library did not find. This does NOT save anything: the user sees a card with the details and must tap Add to create it, or Dismiss. Search the library first and propose only exercises that are not already there, using the library's category, equipment and muscle names. Returns a proposal_id. Afterwards tell the user to review the card; never say the exercise was created.",
-            "propose_add_exercise_to_day" to "Propose adding one library exercise to the user's workout diary on a date (default today). Use a catalog_id from search_exercise_library, built-in or custom. Optional sets, reps and duration_minutes prefill the entry; reps and duration record performed work, so a future date takes sets only. This does NOT save anything: the user sees a card and must tap Add, or Dismiss. A custom exercise proposed with propose_custom_exercise can be added only after the user has added it and it shows up in search_exercise_library. Returns a proposal_id. Afterwards tell the user to review the card; never say it was added."
+            "propose_add_exercise_to_day" to "Propose adding one library exercise to the user's workout diary on a date (default today). Use a catalog_id from search_exercise_library, built-in or custom. Optional sets, reps and duration_minutes prefill the entry; reps and duration record performed work, so a future date takes sets only. This does NOT save anything: the user sees a card and must tap Add, or Dismiss. A custom exercise proposed with propose_custom_exercise can be added only after the user has added it and it shows up in search_exercise_library. Returns a proposal_id. Afterwards tell the user to review the card; never say it was added.",
+            "propose_meal_recipe" to "Propose a cookable recipe / meal tailored to the user's pantry inventory, daily macro/micronutrient gaps, and cooking preferences. This does NOT save anything: the user sees a recipe card with macros, ingredients, cooking instructions, and a one-tap button to log the meal and optionally deduct used pantry ingredients. Follow the user's recipe_detail_level for instruction steps. Returns a proposal_id. Tell the user to review the recipe card; never say the meal was already logged.",
+            "propose_pantry_update" to "Propose adding groceries to or removing items from the user's local pantry inventory when they tell you about shopping or used ingredients in chat. This does NOT save anything: the user sees a confirmation card and must tap Confirm/Add to update their pantry. Returns a proposal_id. Never say the pantry was already updated.",
+            "propose_cooking_preferences" to "Propose saving or updating the user's persistent cooking preferences (cuisines, spice/flavor styles, dislikes, instruction detail level, or kitchen notes) when they mention food preferences in chat. This does NOT save anything: the user sees a card and must tap Save to store the preferences. Returns a proposal_id."
         )
 
         /**
@@ -1013,8 +1543,26 @@ class CoachTools(
 
         /** One schema source is wrapped for Gemini, Anthropic, and OpenAI by [ChatService]. */
         fun parameterSchemaFor(toolName: String): Map<String, Any> {
-            if (toolName == "get_data_summary" || toolName == "get_workout_preferences") {
+            if (toolName == "get_data_summary" || toolName == "get_workout_preferences" || toolName == "get_cooking_preferences") {
                 return linkedMapOf("type" to "object", "properties" to emptyMap<String, Any>())
+            }
+            if (toolName == "get_pantry_inventory") {
+                return linkedMapOf(
+                    "type" to "object",
+                    "properties" to linkedMapOf(
+                        "location" to linkedMapOf("type" to "string", "description" to "Optional storage filter: fridge, freezer, or pantry"),
+                        "expiring_within_days" to linkedMapOf("type" to "integer", "description" to "Optional max days until expiry (e.g. 3 for expiring soon or expired)"),
+                        "limit" to linkedMapOf("type" to "integer", "description" to "Optional max items to return (default 100, max 200)")
+                    )
+                )
+            }
+            if (toolName == "get_daily_nutrition_gaps") {
+                return linkedMapOf(
+                    "type" to "object",
+                    "properties" to linkedMapOf(
+                        "date" to linkedMapOf("type" to "string", "description" to "Optional ISO date yyyy-MM-dd (defaults to today)")
+                    )
+                )
             }
             if (toolName == "get_workout_plans") {
                 return linkedMapOf(
@@ -1084,6 +1632,92 @@ class CoachTools(
                         "duration_minutes" to linkedMapOf("type" to "integer", "description" to "Optional minutes of timed work such as cardio, 1–1440; today or earlier only")
                     ),
                     "required" to listOf("catalog_id")
+                )
+            }
+            if (toolName == "propose_meal_recipe") {
+                val ingredientItemSchema = linkedMapOf(
+                    "type" to "object",
+                    "properties" to linkedMapOf(
+                        "name" to linkedMapOf("type" to "string", "description" to "Ingredient name"),
+                        "amount" to linkedMapOf("type" to "number", "description" to "Numeric amount used for this recipe"),
+                        "unit" to linkedMapOf("type" to "string", "description" to "Short unit like g, ml, pcs, tbsp, cans"),
+                        "grams" to linkedMapOf("type" to "number", "description" to "Estimated weight in grams"),
+                        "pantry_item_id" to linkedMapOf("type" to "string", "description" to "Optional id from get_pantry_inventory")
+                    ),
+                    "required" to listOf("name")
+                )
+                return linkedMapOf(
+                    "type" to "object",
+                    "properties" to linkedMapOf(
+                        "name" to linkedMapOf("type" to "string", "description" to "Dish name"),
+                        "meal_type" to linkedMapOf("type" to "string", "description" to "breakfast, lunch, dinner, snack, or other"),
+                        "servings" to linkedMapOf("type" to "number", "description" to "Number of servings (default 1)"),
+                        "prep_time_minutes" to linkedMapOf("type" to "integer", "description" to "Total prep and cook minutes"),
+                        "calories" to linkedMapOf("type" to "integer", "description" to "Estimated kcal per logged portion"),
+                        "protein_g" to linkedMapOf("type" to "number", "description" to "Protein in grams"),
+                        "carbs_g" to linkedMapOf("type" to "number", "description" to "Carbs in grams"),
+                        "fat_g" to linkedMapOf("type" to "number", "description" to "Fat in grams"),
+                        "fiber_g" to linkedMapOf("type" to "number", "description" to "Optional fiber in grams"),
+                        "iron_mg" to linkedMapOf("type" to "number", "description" to "Optional iron in mg"),
+                        "potassium_mg" to linkedMapOf("type" to "number", "description" to "Optional potassium in mg"),
+                        "vitamin_c_mg" to linkedMapOf("type" to "number", "description" to "Optional vitamin C in mg"),
+                        "pantry_ingredients" to linkedMapOf(
+                            "type" to "array",
+                            "items" to ingredientItemSchema,
+                            "description" to "Ingredients already in the user's pantry"
+                        ),
+                        "missing_ingredients" to linkedMapOf(
+                            "type" to "array",
+                            "items" to ingredientItemSchema,
+                            "description" to "Additional ingredients the user would need to buy or swap"
+                        ),
+                        "instructions" to linkedMapOf(
+                            "type" to "array",
+                            "items" to linkedMapOf("type" to "string"),
+                            "description" to "Ordered cooking steps matching the user's recipe_detail_level"
+                        ),
+                        "why_it_fits" to linkedMapOf("type" to "string", "description" to "Short explanation of why this matches their macros, pantry, and taste")
+                    ),
+                    "required" to listOf("name", "calories", "protein_g", "carbs_g", "fat_g", "pantry_ingredients", "instructions")
+                )
+            }
+            if (toolName == "propose_pantry_update") {
+                return linkedMapOf(
+                    "type" to "object",
+                    "properties" to linkedMapOf(
+                        "action" to linkedMapOf("type" to "string", "description" to "add or remove"),
+                        "items" to linkedMapOf(
+                            "type" to "array",
+                            "items" to linkedMapOf(
+                                "type" to "object",
+                                "properties" to linkedMapOf(
+                                    "name" to linkedMapOf("type" to "string"),
+                                    "quantity" to linkedMapOf("type" to "number"),
+                                    "unit" to linkedMapOf("type" to "string"),
+                                    "location" to linkedMapOf("type" to "string", "description" to "fridge, freezer, or pantry"),
+                                    "category" to linkedMapOf("type" to "string"),
+                                    "expires_in_days" to linkedMapOf("type" to "integer"),
+                                    "expires_on" to linkedMapOf("type" to "string"),
+                                    "notes" to linkedMapOf("type" to "string")
+                                ),
+                                "required" to listOf("name")
+                            )
+                        )
+                    ),
+                    "required" to listOf("action", "items")
+                )
+            }
+            if (toolName == "propose_cooking_preferences") {
+                return linkedMapOf(
+                    "type" to "object",
+                    "properties" to linkedMapOf(
+                        "add_cuisines" to linkedMapOf("type" to "array", "items" to linkedMapOf("type" to "string")),
+                        "add_styles" to linkedMapOf("type" to "array", "items" to linkedMapOf("type" to "string")),
+                        "add_dislikes" to linkedMapOf("type" to "array", "items" to linkedMapOf("type" to "string")),
+                        "remove_dislikes" to linkedMapOf("type" to "array", "items" to linkedMapOf("type" to "string")),
+                        "recipe_detail_level" to linkedMapOf("type" to "string", "description" to "brief, standard, or detailed"),
+                        "notes" to linkedMapOf("type" to "string")
+                    )
                 )
             }
             return linkedMapOf(

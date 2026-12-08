@@ -2,6 +2,12 @@ package com.apoorvdarshan.calorietracker.data
 
 import com.apoorvdarshan.calorietracker.models.ChatMessage
 import com.apoorvdarshan.calorietracker.models.CoachExerciseProposal
+import com.apoorvdarshan.calorietracker.models.CoachMealProposal
+import com.apoorvdarshan.calorietracker.models.CoachPantryProposal
+import com.apoorvdarshan.calorietracker.models.CoachPreferenceProposal
+import com.apoorvdarshan.calorietracker.models.resolvingMealProposal
+import com.apoorvdarshan.calorietracker.models.resolvingPantryProposal
+import com.apoorvdarshan.calorietracker.models.resolvingPreferenceProposal
 import com.apoorvdarshan.calorietracker.models.resolvingProposal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +68,83 @@ class ChatRepository(private val prefs: PreferencesStore) {
     /** The user tapped Dismiss. Nothing is written, and a resolved card keeps its outcome. */
     suspend fun dismissProposal(messageId: UUID, proposalId: String): Boolean =
         resolve(messageId, proposalId, CoachExerciseProposal.Status.DISMISSED)
+
+    suspend fun addMealProposal(
+        messageId: UUID,
+        proposalId: String,
+        deductFromPantry: Boolean,
+        apply: suspend (CoachMealProposal) -> Boolean
+    ): Boolean = mutex.withLock {
+        val updated = prefs.chatHistory.first().resolvingMealProposal(
+            messageId = messageId,
+            proposalId = proposalId,
+            status = CoachExerciseProposal.Status.ADDED,
+            deductedFromPantry = deductFromPantry,
+            apply = apply
+        ) ?: return@withLock false
+        prefs.setChatHistory(updated)
+        true
+    }
+
+    suspend fun dismissMealProposal(messageId: UUID, proposalId: String): Boolean = mutex.withLock {
+        val updated = prefs.chatHistory.first().resolvingMealProposal(
+            messageId = messageId,
+            proposalId = proposalId,
+            status = CoachExerciseProposal.Status.DISMISSED
+        ) ?: return@withLock false
+        prefs.setChatHistory(updated)
+        true
+    }
+
+    suspend fun addPantryProposal(
+        messageId: UUID,
+        proposalId: String,
+        apply: suspend (CoachPantryProposal) -> Boolean
+    ): Boolean = mutex.withLock {
+        val updated = prefs.chatHistory.first().resolvingPantryProposal(
+            messageId = messageId,
+            proposalId = proposalId,
+            status = CoachExerciseProposal.Status.ADDED,
+            apply = apply
+        ) ?: return@withLock false
+        prefs.setChatHistory(updated)
+        true
+    }
+
+    suspend fun dismissPantryProposal(messageId: UUID, proposalId: String): Boolean = mutex.withLock {
+        val updated = prefs.chatHistory.first().resolvingPantryProposal(
+            messageId = messageId,
+            proposalId = proposalId,
+            status = CoachExerciseProposal.Status.DISMISSED
+        ) ?: return@withLock false
+        prefs.setChatHistory(updated)
+        true
+    }
+
+    suspend fun addPreferenceProposal(
+        messageId: UUID,
+        proposalId: String,
+        apply: suspend (CoachPreferenceProposal) -> Boolean
+    ): Boolean = mutex.withLock {
+        val updated = prefs.chatHistory.first().resolvingPreferenceProposal(
+            messageId = messageId,
+            proposalId = proposalId,
+            status = CoachExerciseProposal.Status.ADDED,
+            apply = apply
+        ) ?: return@withLock false
+        prefs.setChatHistory(updated)
+        true
+    }
+
+    suspend fun dismissPreferenceProposal(messageId: UUID, proposalId: String): Boolean = mutex.withLock {
+        val updated = prefs.chatHistory.first().resolvingPreferenceProposal(
+            messageId = messageId,
+            proposalId = proposalId,
+            status = CoachExerciseProposal.Status.DISMISSED
+        ) ?: return@withLock false
+        prefs.setChatHistory(updated)
+        true
+    }
 
     private suspend fun resolve(
         messageId: UUID,

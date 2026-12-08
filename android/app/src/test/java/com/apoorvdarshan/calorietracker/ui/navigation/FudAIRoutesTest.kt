@@ -25,6 +25,12 @@ class FudAIRoutesTest {
             FudAIRoutes.SETTINGS,
             FudAIRoutes.selectedBottomTab(FudAIRoutes.OPTIONAL_NUTRIENT_GOALS)
         )
+        assertEquals(
+            FudAIRoutes.SETTINGS,
+            FudAIRoutes.selectedBottomTab(FudAIRoutes.COOKING_PREFERENCES)
+        )
+        assertEquals(FudAIRoutes.PANTRY, FudAIRoutes.selectedBottomTab(FudAIRoutes.PANTRY))
+        assertEquals(FudAIRoutes.COACH, FudAIRoutes.selectedBottomTab(FudAIRoutes.COACH_PANTRY))
         assertEquals(FudAIRoutes.HOME, FudAIRoutes.selectedBottomTab(FudAIRoutes.HOME))
         assertNull(FudAIRoutes.selectedBottomTab(FudAIRoutes.ONBOARDING))
         assertNull(FudAIRoutes.selectedBottomTab(null))
@@ -35,7 +41,7 @@ class FudAIRoutesTest {
     fun hiddenTabsLeaveHomeAndSettingsInTheBar() {
         assertEquals(FudAIRoutes.bottomTabs, FudAIRoutes.visibleBottomTabs(emptySet()))
         assertEquals(
-            listOf(FudAIRoutes.HOME, FudAIRoutes.PROGRESS, FudAIRoutes.SETTINGS),
+            listOf(FudAIRoutes.HOME, FudAIRoutes.PROGRESS, FudAIRoutes.PANTRY, FudAIRoutes.SETTINGS),
             FudAIRoutes.visibleBottomTabs(setOf(FudAIRoutes.COACH, FudAIRoutes.WORKOUTS))
         )
         val everything = FudAIRoutes.bottomTabs.toSet()
@@ -46,6 +52,7 @@ class FudAIRoutesTest {
         assertFalse(FudAIRoutes.isHiddenTab(FudAIRoutes.HOME, everything))
         assertFalse(FudAIRoutes.isHiddenTab(FudAIRoutes.SETTINGS, everything))
         assertFalse(FudAIRoutes.isHiddenTab(null, everything))
+        assertTrue(FudAIRoutes.isHiddenTab(FudAIRoutes.PANTRY, setOf(FudAIRoutes.PANTRY)))
         assertTrue(FudAIRoutes.isHiddenTab(FudAIRoutes.COACH, setOf(FudAIRoutes.COACH)))
         assertTrue(FudAIRoutes.isHiddenTab(FudAIRoutes.WEEKLY_CHALLENGE, setOf(FudAIRoutes.PROGRESS)))
         assertTrue(FudAIRoutes.isHiddenTab(FudAIRoutes.EXERCISE_LIBRARY, setOf(FudAIRoutes.WORKOUTS)))
@@ -60,13 +67,13 @@ class FudAIRoutesTest {
     @Test
     fun hiddenTabStorageMatchesTheTabRoutes() {
         assertEquals(
-            listOf(FudAIRoutes.PROGRESS, FudAIRoutes.COACH, FudAIRoutes.WORKOUTS),
+            listOf(FudAIRoutes.PROGRESS, FudAIRoutes.PANTRY, FudAIRoutes.COACH, FudAIRoutes.WORKOUTS),
             TabBarSettings.Hideable
         )
         assertEquals(emptySet<String>(), TabBarSettings.decode(null))
         assertEquals(setOf(FudAIRoutes.PROGRESS), TabBarSettings.decode("home, settings,kitchen , progress"))
-        assertEquals("coach,workouts", TabBarSettings.encode(setOf(FudAIRoutes.WORKOUTS, FudAIRoutes.COACH)))
-        assertEquals(setOf(FudAIRoutes.COACH, FudAIRoutes.WORKOUTS), TabBarSettings.decode("coach,workouts"))
+        assertEquals("pantry,coach,workouts", TabBarSettings.encode(setOf(FudAIRoutes.WORKOUTS, FudAIRoutes.COACH, FudAIRoutes.PANTRY)))
+        assertEquals(setOf(FudAIRoutes.PANTRY, FudAIRoutes.COACH, FudAIRoutes.WORKOUTS), TabBarSettings.decode("pantry,coach,workouts"))
     }
 
     @Test

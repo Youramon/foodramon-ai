@@ -6,7 +6,7 @@ package com.apoorvdarshan.calorietracker.models
  */
 object TabBarSettings {
     const val STORAGE_KEY = "hiddenTabs"
-    val Hideable = listOf("progress", "coach", "workouts")
+    val Hideable = listOf("progress", "pantry", "coach", "workouts")
 
     /** Unknown values (including Home and Settings) are ignored, so a missing key shows every tab. */
     fun decode(raw: String?): Set<String> =

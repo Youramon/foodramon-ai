@@ -136,7 +136,8 @@ data class SettingsUiState(
      *  defaults above (water off, metric units…) and a tap can't be overwritten by the snapshot. */
     val settingsLoaded: Boolean = false,
     /** Which link a meal share sends; [MealShareLinkStyle.Default] until chosen. */
-    val mealShareLinkStyle: MealShareLinkStyle = MealShareLinkStyle.Default
+    val mealShareLinkStyle: MealShareLinkStyle = MealShareLinkStyle.Default,
+    val cookingPreferences: com.apoorvdarshan.calorietracker.models.CookingPreferences = com.apoorvdarshan.calorietracker.models.CookingPreferences()
 ) {
     val heightMetric: Boolean get() = heightUnit == "cm"
     val weightMetric: Boolean get() = weightUnit == "kg"
@@ -176,6 +177,12 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             container.localModels.states.collect { states ->
                 _ui.value = _ui.value.copy(localModelStates = states)
+            }
+        }
+
+        viewModelScope.launch {
+            container.pantryRepository.cookingPreferences.collect { prefs ->
+                _ui.value = _ui.value.copy(cookingPreferences = prefs)
             }
         }
 
@@ -391,7 +398,8 @@ class SettingsViewModel(val container: AppContainer) : ViewModel() {
                     workoutRestTimerSeconds = workoutPreferences.restTimerSeconds,
                     localModelStates = container.localModels.states.value,
                     goalsNeedRecalc = needsRecalc(profile),
-                    settingsLoaded = true
+                    settingsLoaded = true,
+                    cookingPreferences = menuOnScreen.cookingPreferences
                 )
                 followAssistantSettings()
                 // The first meal share can save the link style while Settings is open.

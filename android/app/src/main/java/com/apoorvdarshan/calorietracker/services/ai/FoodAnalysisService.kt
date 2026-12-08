@@ -601,6 +601,38 @@ class FoodAnalysisService(
         return UserExerciseAiFill.parse(callAi(UserExerciseAiFill.prompt(options), imageBytes), options)
     }
 
+    suspend fun parsePantryFromText(
+        description: String,
+        progress: AnalysisProgressReporter? = null
+    ): List<com.apoorvdarshan.calorietracker.models.PantryItemDraft> {
+        require(description.isNotBlank())
+        val raw = callAi(
+            prompt = PantryAiParser.textPrompt(description.trim()),
+            imageBytesList = emptyList(),
+            jsonResponse = true,
+            progress = progress,
+            kind = AnalysisDurationEstimate.Kind.TEXT
+        )
+        return PantryAiParser.parseItems(raw)
+    }
+
+    suspend fun parsePantryFromImages(
+        images: List<ByteArray>,
+        note: String? = null,
+        progress: AnalysisProgressReporter? = null
+    ): List<com.apoorvdarshan.calorietracker.models.PantryItemDraft> {
+        val valid = images.filter { it.isNotEmpty() }
+        if (valid.isEmpty()) throw AiError.ImageConversionFailed
+        val raw = callAi(
+            prompt = PantryAiParser.imagePrompt(note),
+            imageBytesList = valid,
+            jsonResponse = true,
+            progress = progress,
+            kind = AnalysisDurationEstimate.Kind.IMAGE
+        )
+        return PantryAiParser.parseItems(raw)
+    }
+
     // -- Internal dispatch ------------------------------------------------
 
     private suspend fun callAi(

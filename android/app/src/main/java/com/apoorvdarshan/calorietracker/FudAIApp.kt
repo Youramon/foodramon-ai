@@ -14,6 +14,7 @@ import com.apoorvdarshan.calorietracker.data.FastingRepository
 import com.apoorvdarshan.calorietracker.data.ExerciseSessionSource
 import com.apoorvdarshan.calorietracker.data.ImportedHealthWorkoutRepository
 import com.apoorvdarshan.calorietracker.data.KeyStore
+import com.apoorvdarshan.calorietracker.data.PantryRepository
 import com.apoorvdarshan.calorietracker.data.PreferencesStore
 import com.apoorvdarshan.calorietracker.data.ProfileRepository
 import com.apoorvdarshan.calorietracker.data.WeightRepository
@@ -404,6 +405,7 @@ class AppContainer(app: FudAIApp) {
     )
     val bodyMeasurementRepository = BodyMeasurementRepository(prefs)
     val chatRepository = ChatRepository(prefs)
+    val pantryRepository = PantryRepository(prefs)
     val waterRepository = WaterRepository(prefs, health)
     val fastingRepository = FastingRepository(prefs)
     val workoutRepository = WorkoutRepository(prefs, workoutHealthSync)

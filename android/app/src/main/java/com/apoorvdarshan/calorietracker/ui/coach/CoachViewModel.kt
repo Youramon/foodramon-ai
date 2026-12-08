@@ -11,6 +11,7 @@ import com.apoorvdarshan.calorietracker.data.ExerciseItem
 import com.apoorvdarshan.calorietracker.data.ExerciseRepository
 import com.apoorvdarshan.calorietracker.models.ChatMessage
 import com.apoorvdarshan.calorietracker.models.CoachProposalCollector
+import com.apoorvdarshan.calorietracker.models.PantryFreshness
 import com.apoorvdarshan.calorietracker.models.WeightGoal
 import com.apoorvdarshan.calorietracker.models.WorkoutWeightUnit
 import com.apoorvdarshan.calorietracker.services.ai.AiError
@@ -59,18 +60,33 @@ class CoachViewModel(private val container: AppContainer) : ViewModel() {
             .onEach { _ui.value = _ui.value.copy(messages = it, historyLoaded = true) }
             .launchIn(viewModelScope)
 
-        // Keep chips current when either the user's goal or their workout history changes.
+        // Keep chips current when the user's goal, workout history, or pantry inventory changes.
         combine(
             container.profileRepository.profile,
-            container.workoutRepository.completedSessions
-        ) { profile, sessions ->
-            chipsFor(profile?.goal, hasWorkoutSessions = sessions.isNotEmpty())
+            container.workoutRepository.completedSessions,
+            container.pantryRepository.items
+        ) { profile, sessions, pantryItems ->
+            val hasExpiring = pantryItems.any {
+                val freshness = it.freshness()
+                freshness == PantryFreshness.EXPIRING_SOON || freshness == PantryFreshness.EXPIRED
+            }
+            chipsFor(
+                goal = profile?.goal,
+                hasWorkoutSessions = sessions.isNotEmpty(),
+                hasPantryItems = pantryItems.isNotEmpty(),
+                hasExpiringPantryItems = hasExpiring
+            )
         }
             .onEach { suggestions -> _ui.value = _ui.value.copy(suggestions = suggestions) }
             .launchIn(viewModelScope)
     }
 
-    private fun chipsFor(goal: WeightGoal?, hasWorkoutSessions: Boolean): List<Int> {
+    private fun chipsFor(
+        goal: WeightGoal?,
+        hasWorkoutSessions: Boolean,
+        hasPantryItems: Boolean,
+        hasExpiringPantryItems: Boolean
+    ): List<Int> {
         val goalChips = when (goal) {
             WeightGoal.LOSE -> listOf(
                 R.string.coach_chip_predict_30_days,
@@ -96,7 +112,19 @@ class CoachViewModel(private val container: AppContainer) : ViewModel() {
                 R.string.coach_chip_log_advice
             )
         }
-        return if (hasWorkoutSessions) listOf(R.string.coach_chip_training) + goalChips else goalChips
+        val pantryChips = if (hasPantryItems) {
+            buildList {
+                if (hasExpiringPantryItems) add(R.string.coach_chip_pantry_expiring)
+                add(R.string.coach_chip_pantry_cook)
+                add(R.string.coach_chip_pantry_quick)
+                add(R.string.coach_chip_pantry_high_protein)
+                add(R.string.coach_chip_pantry_budget)
+            }
+        } else {
+            emptyList()
+        }
+        val withWorkouts = if (hasWorkoutSessions) listOf(R.string.coach_chip_training) + goalChips else goalChips
+        return pantryChips + withWorkouts
     }
 
     fun send(userText: String, imageBytes: ByteArray? = null, thumbnailBytes: ByteArray? = null) {
@@ -132,6 +160,9 @@ class CoachViewModel(private val container: AppContainer) : ViewModel() {
                 val weightMetric = container.prefs.weightUnit.first() == "kg"
                 val workoutState = container.workoutRepository.snapshot()
                 val exerciseLibrary = currentExerciseLibrary()
+                val pantryItems = container.pantryRepository.snapshot()
+                val cookingPreferences = container.pantryRepository.currentPreferences()
+                val optionalNutrientGoals = container.prefs.optionalNutrientGoals.first()
                 val proposals = CoachProposalCollector()
 
                 val reply = container.chatService.sendMessage(
@@ -151,10 +182,20 @@ class CoachViewModel(private val container: AppContainer) : ViewModel() {
                     workoutPreferences = workoutState.preferences,
                     workoutPlanWeightUnit = if (weightMetric) WorkoutWeightUnit.KG else WorkoutWeightUnit.LBS,
                     exerciseLibrary = exerciseLibrary,
-                    proposals = proposals
+                    proposals = proposals,
+                    pantryItems = pantryItems,
+                    cookingPreferences = cookingPreferences,
+                    optionalNutrientGoals = optionalNutrientGoals
                 )
                 container.chatRepository.append(
-                    ChatMessage(role = ChatMessage.Role.ASSISTANT, content = reply.trim(), proposals = proposals.proposals),
+                    ChatMessage(
+                        role = ChatMessage.Role.ASSISTANT,
+                        content = reply.trim(),
+                        proposals = proposals.proposals,
+                        mealProposals = proposals.mealProposals,
+                        pantryProposals = proposals.pantryProposals,
+                        preferenceProposals = proposals.preferenceProposals
+                    ),
                     unlessResetSince = resetRevision
                 )
                 _ui.value = _ui.value.copy(sending = false)
@@ -206,6 +247,59 @@ class CoachViewModel(private val container: AppContainer) : ViewModel() {
         container.chatRepository.dismissProposal(messageId, proposalId)
     }
 
+    fun logMealProposal(messageId: UUID, proposalId: String, deductFromPantry: Boolean) = resolveProposal(proposalId) {
+        var failure: Int? = null
+        container.chatRepository.addMealProposal(messageId, proposalId, deductFromPantry) { proposal ->
+            when (
+                CoachProposalApplier.applyMeal(
+                    proposal = proposal,
+                    deductFromPantry = deductFromPantry,
+                    foods = container.foodRepository,
+                    pantry = container.pantryRepository
+                )
+            ) {
+                CoachProposalApplier.MealOutcome.APPLIED -> true
+                CoachProposalApplier.MealOutcome.ACTIVE_FAST -> {
+                    failure = R.string.coach_meal_active_fast_error
+                    false
+                }
+                CoachProposalApplier.MealOutcome.SAVE_FAILED -> {
+                    failure = R.string.coach_proposal_save_failed
+                    false
+                }
+            }
+        }
+        failure?.let { _ui.value = _ui.value.copy(error = null, errorRes = it) }
+    }
+
+    fun dismissMealProposal(messageId: UUID, proposalId: String) = resolveProposal(proposalId) {
+        container.chatRepository.dismissMealProposal(messageId, proposalId)
+    }
+
+    fun applyPantryProposal(messageId: UUID, proposalId: String) = resolveProposal(proposalId) {
+        var failure: Int? = null
+        container.chatRepository.addPantryProposal(messageId, proposalId) { proposal ->
+            CoachProposalApplier.applyPantry(proposal, container.pantryRepository).also { ok ->
+                if (!ok) failure = R.string.coach_proposal_save_failed
+            }
+        }
+        failure?.let { _ui.value = _ui.value.copy(error = null, errorRes = it) }
+    }
+
+    fun dismissPantryProposal(messageId: UUID, proposalId: String) = resolveProposal(proposalId) {
+        container.chatRepository.dismissPantryProposal(messageId, proposalId)
+    }
+
+    fun applyPreferenceProposal(messageId: UUID, proposalId: String) = resolveProposal(proposalId) {
+        container.chatRepository.addPreferenceProposal(messageId, proposalId) { proposal ->
+            CoachProposalApplier.applyPreferences(proposal, container.pantryRepository)
+        }
+    }
+
+    fun dismissPreferenceProposal(messageId: UUID, proposalId: String) = resolveProposal(proposalId) {
+        container.chatRepository.dismissPreferenceProposal(messageId, proposalId)
+    }
+
     private fun resolveProposal(proposalId: String, work: suspend () -> Unit) {
         if (proposalId in _ui.value.resolvingProposalIds) return
         _ui.value = _ui.value.copy(resolvingProposalIds = _ui.value.resolvingProposalIds + proposalId, error = null, errorRes = null)
@@ -249,8 +343,15 @@ class CoachViewModel(private val container: AppContainer) : ViewModel() {
             CoachViewModel(container) as T
     }
 
-    private companion object {
-        const val TAG = "FudAICoach"
+    companion object {
+        private const val TAG = "FudAICoach"
+        internal val PANTRY_CHIP_RES_IDS: Set<Int> = setOf(
+            R.string.coach_chip_pantry_expiring,
+            R.string.coach_chip_pantry_cook,
+            R.string.coach_chip_pantry_quick,
+            R.string.coach_chip_pantry_high_protein,
+            R.string.coach_chip_pantry_budget
+        )
     }
 }
 

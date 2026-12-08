@@ -49,6 +49,9 @@ class AppNavigator(private val today: () -> LocalDate = { LocalDate.now() }) {
     /** A food entry waiting for Home to open its edit sheet. */
     val pendingFoodEntry = MutableStateFlow<UUID?>(null)
 
+    /** A prompt triggered from Pantry (or elsewhere) waiting for Coach to auto-send. */
+    val pendingCoachPrompt = MutableStateFlow<String?>(null)
+
     private val _requests = MutableSharedFlow<NavRequest>(extraBufferCapacity = 8)
     val requests: SharedFlow<NavRequest> = _requests.asSharedFlow()
 
@@ -88,6 +91,13 @@ class AppNavigator(private val today: () -> LocalDate = { LocalDate.now() }) {
             else -> null
         }
         _requests.tryEmit(NavRequest.Tab(route))
+    }
+
+    fun openCoachWithPrompt(prompt: String) {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty()) return
+        pendingCoachPrompt.value = trimmed
+        showTab(FudAIRoutes.COACH)
     }
 
     fun showSettings(section: VoiceSettingsSection?) {

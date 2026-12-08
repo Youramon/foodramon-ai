@@ -117,6 +117,7 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Schedule
@@ -1019,6 +1020,21 @@ fun SettingsScreen(
                         "",
                         icon = Icons.Outlined.Calculate
                     ) { nav.navigate(FudAIRoutes.CALCULATION_METHODS) }
+                    HorizontalDivider()
+                    val cookingSummary = buildList {
+                        val detailRes = when (ui.cookingPreferences.recipeDetailLevel) {
+                            com.apoorvdarshan.calorietracker.models.RecipeDetailLevel.BRIEF -> R.string.cooking_detail_brief
+                            com.apoorvdarshan.calorietracker.models.RecipeDetailLevel.STANDARD -> R.string.cooking_detail_standard
+                            com.apoorvdarshan.calorietracker.models.RecipeDetailLevel.DETAILED -> R.string.cooking_detail_detailed
+                        }
+                        add(stringResource(detailRes))
+                        addAll((ui.cookingPreferences.flavorAndStyleTags + ui.cookingPreferences.preferredCuisines).take(2))
+                    }.joinToString(" · ")
+                    SettingRow(
+                        stringResource(R.string.settings_cooking_preferences),
+                        cookingSummary,
+                        icon = Icons.Outlined.RestaurantMenu
+                    ) { nav.navigate(FudAIRoutes.COOKING_PREFERENCES) }
                 }
             }
             }

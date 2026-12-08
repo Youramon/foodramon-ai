@@ -6,11 +6,14 @@ import com.apoorvdarshan.calorietracker.data.PreferencesStore
 import com.apoorvdarshan.calorietracker.models.AIProvider
 import com.apoorvdarshan.calorietracker.models.BodyFatEntry
 import com.apoorvdarshan.calorietracker.models.BodyMeasurement
+import com.apoorvdarshan.calorietracker.models.CookingPreferences
 import com.apoorvdarshan.calorietracker.models.EnergyUnit
 import com.apoorvdarshan.calorietracker.models.ChatMessage
 import com.apoorvdarshan.calorietracker.models.CoachProposalCollector
 import com.apoorvdarshan.calorietracker.models.FoodEntry
 import com.apoorvdarshan.calorietracker.models.FastingSession
+import com.apoorvdarshan.calorietracker.models.OptionalNutrientGoals
+import com.apoorvdarshan.calorietracker.models.PantryItem
 import com.apoorvdarshan.calorietracker.models.UserProfile
 import com.apoorvdarshan.calorietracker.models.WorkoutDayPlan
 import com.apoorvdarshan.calorietracker.models.WorkoutPreferences
@@ -72,7 +75,10 @@ class ChatService(
         workoutPreferences: WorkoutPreferences = WorkoutPreferences(),
         workoutPlanWeightUnit: WorkoutWeightUnit = WorkoutWeightUnit.LBS,
         exerciseLibrary: List<ExerciseItem> = emptyList(),
-        proposals: CoachProposalCollector? = null
+        proposals: CoachProposalCollector? = null,
+        pantryItems: List<PantryItem> = emptyList(),
+        cookingPreferences: CookingPreferences = CookingPreferences(),
+        optionalNutrientGoals: OptionalNutrientGoals = OptionalNutrientGoals.Default
     ): String {
         val energyUnit = prefs.energyUnit.first()
         val userContext = prefs.userContext.first()
@@ -88,8 +94,10 @@ class ChatService(
                 weightMetric = weightMetric,
                 workoutSessions = workoutSessions,
                 workoutPlans = workoutPlans,
-                canProposeWorkoutChanges = proposalCards,
-                energyUnit = energyUnit
+                canProposeChanges = proposalCards,
+                energyUnit = energyUnit,
+                pantryItems = pantryItems,
+                cookingPreferences = cookingPreferences
             )
             return if (userContext.isNotBlank())
                 "$baseSystemPrompt\n\n## User-provided context\n$userContext"
@@ -109,7 +117,11 @@ class ChatService(
             workoutPreferences = workoutPreferences,
             workoutPlanWeightUnit = workoutPlanWeightUnit,
             exerciseLibrary = exerciseLibrary,
-            proposals = proposals
+            proposals = proposals,
+            pantryItems = pantryItems,
+            cookingPreferences = cookingPreferences,
+            profile = profile,
+            optionalNutrientGoals = optionalNutrientGoals
         )
 
         if (hosted != null && prefs.aiAccessMode.first() == AiAccessMode.HOSTED) {
@@ -281,22 +293,24 @@ class ChatService(
         weightMetric: Boolean,
         workoutSessions: List<WorkoutSession> = emptyList(),
         workoutPlans: List<WorkoutDayPlan> = emptyList(),
-        canProposeWorkoutChanges: Boolean = false,
-        energyUnit: EnergyUnit = EnergyUnit.Default
+        canProposeChanges: Boolean = false,
+        energyUnit: EnergyUnit = EnergyUnit.Default,
+        pantryItems: List<PantryItem> = emptyList(),
+        cookingPreferences: CookingPreferences = CookingPreferences()
     ): String {
         val zone = ZoneId.systemDefault()
         val currentDate = LocalDate.now(zone).format(DateTimeFormatter.ISO_LOCAL_DATE)
         val currentTimeZone = zone.id
 
         val lines = mutableListOf<String>()
-        lines.add("You are Coach, an AI nutrition, weight-change, and strength-training assistant inside a calorie tracking app. Answer in plain English, be specific and factual, and ground your recommendations in the user's own data. Avoid medical advice; when relevant, suggest consulting a doctor. Be concise — 2–5 sentences per response unless the user asks for detail.")
+        lines.add("You are Coach, an AI nutrition, cooking, weight-change, and strength-training assistant inside a calorie tracking app. Reply in the language the user writes in (default to plain English if unclear), be specific and factual, and ground your recommendations in the user's own data. Avoid medical advice; when relevant, suggest consulting a doctor. Be concise — 2–5 sentences per response unless the user asks for detail or a recipe.")
         lines.add("")
         lines.add("## Current date")
         lines.add("- Today: $currentDate ($currentTimeZone)")
         lines.add("- Treat \"today\" as $currentDate when choosing tool date ranges.")
         lines.add("")
         lines.add("## How to use the data tools")
-        lines.add("You have access to functions that fetch the user's history on demand. The user profile + formulas + forecast below cover what's needed for most questions. Call a tool ONLY when the user asks about specific past dates, longer time ranges, individual meals, or trends that need raw data. Examples:")
+        lines.add("You have access to functions that fetch the user's history on demand. The user profile + formulas + forecast below cover what's needed for most questions. Call a tool ONLY when the user asks about specific past dates, longer time ranges, individual meals, pantry/recipe ideas, or trends that need raw data. Examples:")
         lines.add("- \"How was my weight in March?\" → call get_weight_history(from, to)")
         lines.add("- \"What did I eat last Tuesday?\" → call get_food_entries(from, to)")
         lines.add("- \"How consistent has my fasting been?\" → call get_fasting_history(from, to)")
@@ -306,8 +320,13 @@ class ChatService(
         lines.add("- \"What workout do I have planned?\" → call get_workout_plans")
         lines.add("- A photo of a gym machine, or \"is this exercise in my library?\" → identify the exercise, then call search_exercise_library(query)")
         lines.add("- Use get_workout_preferences when injuries, available equipment, split, schedule, RPE scale, or strength baselines affect the answer.")
-        if (canProposeWorkoutChanges) {
-            lines.add("- \"Add this to my workout\" → search_exercise_library, then propose_add_exercise_to_day. A gym machine that is not in the library → propose_custom_exercise. These only show the user a card to confirm; nothing is saved until they tap Add, so never say a change was made.")
+        lines.add("- \"What should I cook?\" / meal suggestions / \"what's in my fridge?\" → call get_pantry_inventory, get_daily_nutrition_gaps, and get_cooking_preferences. Prioritize ingredients expiring soon and cover the meal with existing pantry ingredients whenever possible (you may note helpful optional/missing ingredients if needed), while respecting dislikes, allergen sensitivities, and the user's recipe_detail_level.")
+        if (canProposeChanges) {
+            lines.add("- \"Add this to my workout\" → search_exercise_library, then propose_add_exercise_to_day. A gym machine that is not in the library → propose_custom_exercise.")
+            lines.add("- Suggesting a cookable meal/recipe → call propose_meal_recipe so the user gets an interactive Recipe Card with 1-tap 'Cooked & Log' and optional pantry ingredient deduction (follow recipe_detail_level for steps; write recipe name, ingredients, and steps in the user's language).")
+            lines.add("- User mentions groceries they bought or used up → call propose_pantry_update so they can confirm adding/removing items in their Pantry.")
+            lines.add("- User mentions persistent taste/cooking preferences (e.g. spicy food, Argentinian cuisine, disliked foods, brief vs detailed instructions) → call propose_cooking_preferences so they can save them.")
+            lines.add("- Proposal tools only show a card for user confirmation; nothing is saved until they tap Add/Log/Save, so never say a change was already saved.")
         }
         lines.add("Do NOT call tools for questions you can answer from the profile/forecast below.")
         lines.add("")
@@ -323,7 +342,9 @@ class ChatService(
                 weightMetric = weightMetric,
                 workoutSessions = workoutSessions,
                 workoutPlans = workoutPlans,
-                energyUnit = energyUnit
+                energyUnit = energyUnit,
+                pantryItems = pantryItems,
+                cookingPreferences = cookingPreferences
             )
         )
         lines.add("")
@@ -742,6 +763,6 @@ class ChatService(
 
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-        private const val MAX_TOOL_ROUNDS = 6
+        private const val MAX_TOOL_ROUNDS = 8
     }
 }

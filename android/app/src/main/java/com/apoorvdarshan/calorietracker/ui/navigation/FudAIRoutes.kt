@@ -6,9 +6,12 @@ object FudAIRoutes {
     const val ONBOARDING = "onboarding"
     const val HOME = "home"
     const val PROGRESS = "progress"
+    const val PANTRY = "pantry"
     const val COACH = "coach"
+    const val COACH_PANTRY = "coach/pantry"
     const val SETTINGS = "settings"
     const val OPTIONAL_NUTRIENT_GOALS = "settings/optional-nutrient-goals"
+    const val COOKING_PREFERENCES = "settings/cooking-preferences"
     const val CALCULATION_METHODS = "settings/calculation-methods"
     const val QUICK_ACTIONS = "settings/quick-actions"
     const val ADD_MENU = "settings/add-menu"
@@ -23,7 +26,7 @@ object FudAIRoutes {
     const val ABOUT = "settings/about"
     const val SUPPORT = "settings/support"
 
-    val bottomTabs = listOf(HOME, PROGRESS, COACH, SETTINGS, WORKOUTS)
+    val bottomTabs = listOf(HOME, PROGRESS, PANTRY, COACH, SETTINGS, WORKOUTS)
 
     /** Whether [route] is a tab the user hid. Home and Settings are never hidden. */
     fun isHiddenTab(route: String?, hidden: Set<String>): Boolean =
@@ -39,6 +42,7 @@ object FudAIRoutes {
         route in bottomTabs -> route
         route.startsWith("settings/") -> SETTINGS
         route.startsWith("progress/") -> PROGRESS
+        route.startsWith("coach/") -> COACH
         route.startsWith("workouts/") -> WORKOUTS
         else -> null
     }

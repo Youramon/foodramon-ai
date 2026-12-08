@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_pantry">Vorrat</string>
+    <string name="pantry_title">Vorrat</string>
+    <string name="pantry_preferences_a11y">Kochpräferenzen</string>
+    <string name="pantry_ask_coach_a11y">KI-Coach nach Rezept fragen</string>
+
+    <string name="pantry_quick_add_title">Einkauf erfassen</string>
+    <string name="pantry_quick_add_placeholder">z. B. 500 g Hähnchen, 6 Eier, Spinat, 2 Dosen Kichererbsen</string>
+    <string name="pantry_parse_action">Einkauf erkennen</string>
+    <string name="pantry_parse_failed">Lebensmittel konnten nicht erkannt werden. Formuliere es bitte etwas anders.</string>
+    <string name="pantry_voice_placeholder">Einkauf oder Kühlschrankinhalt einsprechen…</string>
+
+    <string name="pantry_action_voice">Sprache</string>
+    <string name="pantry_action_barcode">Barcode</string>
+    <string name="pantry_action_photo">Foto / Bon</string>
+    <string name="pantry_action_manual">Manuell</string>
+
+    <string name="pantry_photo_dialog_title">Per Foto oder Kassenbon hinzufügen</string>
+    <string name="pantry_photo_dialog_message">Fotografiere einen Kassenbon, deine Einkäufe oder deinen Kühlschrank – oder wähle ein Bild aus der Galerie.</string>
+    <string name="pantry_photo_take">Foto aufnehmen</string>
+    <string name="pantry_photo_gallery">Aus Galerie wählen</string>
+
+    <string name="pantry_expiring_banner_title">%1$d bald ablaufend oder abgelaufen</string>
+    <string name="pantry_expiring_banner_subtitle">Coach diese Zutaten zuerst verbrauchen lassen</string>
+    <string name="pantry_cook_now">Jetzt kochen</string>
+    <string name="pantry_filter_all">Alle (%1$d)</string>
+    <string name="pantry_filter_expiring">Bald fällig (%1$d)</string>
+    <string name="pantry_search_placeholder">Zutaten durchsuchen…</string>
+
+    <string name="pantry_location_fridge">Kühlschrank</string>
+    <string name="pantry_location_freezer">Gefrierfach</string>
+    <string name="pantry_location_pantry">Regal / Vorrat</string>
+
+    <string name="pantry_category_produce">Obst &amp; Gemüse</string>
+    <string name="pantry_category_protein">Proteine</string>
+    <string name="pantry_category_dairy">Milch &amp; Eier</string>
+    <string name="pantry_category_grains">Getreide &amp; Brot</string>
+    <string name="pantry_category_canned_dry">Konserven &amp; Trockenes</string>
+    <string name="pantry_category_spices_condiments">Gewürze &amp; Öle</string>
+    <string name="pantry_category_beverages">Getränke</string>
+    <string name="pantry_category_snacks">Snacks</string>
+    <string name="pantry_category_other">Sonstiges</string>
+
+    <string name="pantry_badge_expired">Abgelaufen</string>
+    <string name="pantry_badge_expires_today">Heute</string>
+    <string name="pantry_badge_expires_in_days">In %1$d T.</string>
+    <string name="pantry_badge_fresh_days">Noch %1$d T.</string>
+
+    <string name="pantry_empty_title">Dein Vorrat ist leer</string>
+    <string name="pantry_empty_subtitle">Erfasse Einkäufe per Text, Sprache, Foto/Bon oder Barcode, damit dir der Coach passende Gerichte aus deinen Vorräten vorschlagen kann.</string>
+    <string name="pantry_no_matches">Keine Vorräte passen zu deinem Filter.</string>
+    <string name="pantry_ask_coach_cta">Was kann ich kochen?</string>
+    <string name="pantry_clear_all">Vorrat leeren</string>
+    <string name="pantry_clear_dialog_title">Gesamten Vorrat leeren?</string>
+    <string name="pantry_clear_dialog_message">Damit werden alle lokal gespeicherten Vorratsartikel gelöscht. Dies kann nicht rückgängig gemacht werden.</string>
+
+    <string name="pantry_review_title">Erkannte Einkäufe prüfen</string>
+    <string name="pantry_review_subtitle">Prüfe Artikel, Mengen und Lagerort vor dem Speichern.</string>
+    <string name="pantry_review_add_count">%1$d in den Vorrat</string>
+    <string name="pantry_editor_add_title">Zutat hinzufügen</string>
+    <string name="pantry_editor_edit_title">Zutat bearbeiten</string>
+    <string name="pantry_field_name">Name der Zutat</string>
+    <string name="pantry_field_quantity">Menge</string>
+    <string name="pantry_field_unit">Einheit</string>
+    <string name="pantry_field_location">Lagerort</string>
+    <string name="pantry_field_category">Kategorie</string>
+    <string name="pantry_field_expiry">Haltbarkeit</string>
+    <string name="pantry_field_notes">Notizen (optional)</string>
+    <string name="pantry_expires_label">Haltbar bis: %1$s</string>
+    <string name="pantry_expiry_none">Keine</string>
+    <string name="pantry_expiry_in_days">+%1$d Tage</string>
+    <string name="pantry_expiry_pick_date">Datum wählen…</string>
+
+    <string name="pantry_ask_coach_prompt">Was kann ich jetzt mit meinem Vorrat, meinen offenen Nährwertzielen für heute und meinen Kochpräferenzen kochen?</string>
+    <string name="pantry_ask_coach_expiring_prompt">Einige Zutaten in meinem Vorrat laufen bald ab. Schlage mir ein Gericht vor, das diese bevorzugt verbraucht und zu meinen heutigen Makros sowie Kochpräferenzen passt.</string>
+
+    <string name="settings_cooking_preferences">Koch- &amp; Geschmackspräferenzen</string>
+    <string name="cooking_prefs_title">Kochpräferenzen</string>
+    <string name="cooking_prefs_subtitle">Lokal auf deinem Gerät gespeichert. Der Coach berücksichtigt deinen Geschmack, Abneigungen und gewünschte Anleitungs-Tiefe bei jedem Rezept.</string>
+    <string name="cooking_detail_section_title">Detailgrad der Anleitungen</string>
+    <string name="cooking_detail_brief">Kurz &amp; knapp</string>
+    <string name="cooking_detail_brief_desc">3–5 kurze Schritte mit Fokus auf das Wichtigste</string>
+    <string name="cooking_detail_standard">Ausgewogene Schritte</string>
+    <string name="cooking_detail_standard_desc">Klare Schritt-für-Schritt-Anleitung mit Zeiten &amp; Würztipps</string>
+    <string name="cooking_detail_detailed">Sehr detailliert</string>
+    <string name="cooking_detail_detailed_desc">Ausführliche Vorbereitung, genaue Hitze/Zeiten, Garpunkte &amp; Tipps</string>
+    <string name="cooking_cuisines_title">Bevorzugte Küchen</string>
+    <string name="cooking_cuisines_add_placeholder">Küche hinzufügen (z. B. Thai, Japanisch)</string>
+    <string name="cooking_styles_title">Geschmack &amp; Kochstil</string>
+    <string name="cooking_styles_add_placeholder">Stil hinzufügen (z. B. Heißluftfritteuse, Extra scharf)</string>
+    <string name="cooking_variety_title">Abwechslung &amp; neue Ideen</string>
+    <string name="cooking_variety_subtitle">Variiert Gerichte regelmäßig und respektiert deine Vorlieben</string>
+    <string name="cooking_dislikes_title">Ungern genutzte Zutaten</string>
+    <string name="cooking_dislikes_placeholder">z. B. Koriander, Oliven, Blauschimmelkäse</string>
+    <string name="cooking_allergens_note">Gespeicherte Allergene &amp; Unverträglichkeiten (ebenfalls aktiv): %1$s</string>
+    <string name="cooking_notes_title">Zusätzliche Kochnotizen</string>
+    <string name="cooking_notes_placeholder">Küchengeräte, Portionsgröße, Schärfegrad oder weitere Hinweise…</string>
+
+    <string name="coach_open_pantry_a11y">Vorrat öffnen</string>
+    <string name="coach_open_preferences_a11y">Kochpräferenzen</string>
+    <string name="coach_chip_pantry_expiring">Bald Ablaufendes verkochen</string>
+    <string name="coach_chip_pantry_cook">Was kann ich gerade kochen?</string>
+    <string name="coach_chip_pantry_quick">Schnelles Vorratsgericht (&lt;15 Min.)</string>
+    <string name="coach_chip_pantry_high_protein">Proteinreiches Vorratsgericht</string>
+    <string name="coach_chip_pantry_budget">Günstiges Vorratsgericht</string>
+
+    <string name="coach_meal_proposal_title">Rezeptvorschlag</string>
+    <string name="coach_meal_prep_minutes">%1$d Min.</string>
+    <string name="coach_meal_servings">%1$s Portionen</string>
+    <string name="coach_meal_macro_kcal">%1$d kcal</string>
+    <string name="coach_meal_macro_protein">%1$s g E</string>
+    <string name="coach_meal_macro_carbs">%1$s g KH</string>
+    <string name="coach_meal_macro_fat">%1$s g F</string>
+    <string name="coach_meal_macro_fiber">%1$s g Ballastst.</string>
+    <string name="coach_meal_from_pantry">Aus deinem Vorrat</string>
+    <string name="coach_meal_to_buy">Zusätzlich / fehlt noch</string>
+    <string name="coach_meal_show_steps">Anleitung anzeigen (%1$d Schritte)</string>
+    <string name="coach_meal_hide_steps">Anleitung ausblenden</string>
+    <string name="coach_meal_deduct_pantry">Verwendete Zutaten vom Vorrat abziehen</string>
+    <string name="coach_meal_cooked_log">Gekocht &amp; eintragen</string>
+    <string name="coach_meal_logged">Im Tagebuch eingetragen</string>
+    <string name="coach_meal_logged_deducted">Eingetragen &amp; vom Vorrat abgezogen</string>
+    <string name="coach_meal_active_fast_error">Beende zuerst dein aktives Fasten, bevor du diese Mahlzeit einträgst.</string>
+
+    <string name="coach_pantry_add_title">Zum Vorrat hinzufügen</string>
+    <string name="coach_pantry_remove_title">Aus Vorrat entfernen</string>
+    <string name="coach_pantry_confirm_add">Zum Vorrat</string>
+    <string name="coach_pantry_confirm_remove">Entfernen</string>
+    <string name="coach_pantry_added">Zum Vorrat hinzugefügt</string>
+    <string name="coach_pantry_removed">Aus Vorrat entfernt</string>
+
+    <string name="coach_prefs_proposal_title">Kochpräferenzen aktualisieren</string>
+    <string name="coach_prefs_cuisines_line">Küchen: %1$s</string>
+    <string name="coach_prefs_styles_line">Geschmack &amp; Stil: %1$s</string>
+    <string name="coach_prefs_add_dislikes_line">Vermeiden: %1$s</string>
+    <string name="coach_prefs_remove_dislikes_line">Wieder erlauben: %1$s</string>
+    <string name="coach_prefs_detail_line">Anleitungs-Detailgrad: %1$s</string>
+    <string name="coach_prefs_notes_line">Notizen: %1$s</string>
+    <string name="coach_prefs_save">Präferenzen speichern</string>
+    <string name="coach_prefs_saved">Kochpräferenzen gespeichert</string>
+</resources>
